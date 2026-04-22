@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { gameState } from '../../core/StateManager';
 import { globalEvents } from '../../core/EventSystem';
-import { LayoutDashboard, CheckSquare, Clock, ShieldAlert, HeartPulse, Ambulance, Terminal } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, Clock, ShieldAlert, HeartPulse, Ambulance, Terminal, BookOpen } from 'lucide-react';
 import expectedActionsData from '../../assets/data/expected_actions.json';
 
 import TriagePhaseUI from './TriagePhaseUI';
 import TransportUI from './TransportUI';
 import TreatmentUI from './TreatmentUI';
 import IntegratedMap from '../components/IntegratedMap';
+import GameManualModal from '../components/GameManualModal';
 
 export default function CommandCenterUI() {
   const [gameStateData, setGameStateData] = useState(gameState.getState());
@@ -15,6 +16,7 @@ export default function CommandCenterUI() {
   const [completedActions, setCompletedActions] = useState({});
   const [pendingPlacementAction, setPendingPlacementAction] = useState(null);
   const [selectedPatientId, setSelectedPatientId] = useState(null);
+  const [showManual, setShowManual] = useState(false);
 
   useEffect(() => {
     const onStateUpdate = (newState) => {
@@ -108,6 +110,13 @@ export default function CommandCenterUI() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
              <LayoutDashboard size={20} color="#0ff" />
              <h1 style={{ margin: 0, fontSize: '1rem', color: '#0ff', letterSpacing: '1px' }}>戰術指揮大盤 (COMMAND TACTICAL BOARD)</h1>
+             <button 
+               onClick={() => setShowManual(true)} 
+               style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', color: '#00ffcc', marginLeft: '1rem', padding: '0.3rem 0.5rem', borderRadius: '4px', backgroundColor: 'rgba(0, 255, 204, 0.1)' }}
+               title="遊戲操作說明"
+             >
+               <BookOpen size={16} /> 說明
+             </button>
           </div>
           <div style={{ display: 'flex', gap: '2rem' }}>
              <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--color-red)', fontFamily: 'monospace' }}>
@@ -170,6 +179,7 @@ export default function CommandCenterUI() {
           )}
         </div>
       </div>
+      {showManual && <GameManualModal onClose={() => setShowManual(false)} />}
     </div>
   );
 }

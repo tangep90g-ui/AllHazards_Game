@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { gameState } from '../../core/StateManager';
-import { LocateFixed, AlertTriangle, ShieldAlert } from 'lucide-react';
+import { LocateFixed, AlertTriangle, ShieldAlert, BookOpen } from 'lucide-react';
+import GameManualModal from '../components/GameManualModal';
 
 export default function DispatchMapUI() {
+  const [showManual, setShowManual] = useState(false);
   const scenario = gameState.getState().currentScenario;
   const dispatch = scenario?.dispatchData || {
     location: "第 7 區 - 商業混合大樓",
@@ -79,18 +81,33 @@ export default function DispatchMapUI() {
           </div>
         </div>
 
-        <button 
-          className="button-pulse"
-          style={{ 
-            width: '100%', padding: '0.8rem', backgroundColor: 'var(--color-red)', color: '#fff', 
-            border: 'none', borderRadius: '4px', fontSize: '1.1rem', fontWeight: '900', 
-            cursor: 'pointer', transition: 'all 0.2s', letterSpacing: '1px'
-          }}
-          onClick={handleAccept}
-        >
-          接受任務，立即出發
-        </button>
+        <div style={{ display: 'flex', gap: '1rem' }}>
+          <button 
+            onClick={() => setShowManual(true)}
+            style={{ 
+              flex: 1, padding: '0.8rem', backgroundColor: 'transparent', color: '#00ffcc', 
+              border: '2px solid #00ffcc', borderRadius: '4px', fontSize: '1.1rem', fontWeight: 'bold', 
+              cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem'
+            }}
+          >
+            <BookOpen size={20} /> 操作說明
+          </button>
+          
+          <button 
+            className="button-pulse"
+            style={{ 
+              flex: 2, padding: '0.8rem', backgroundColor: 'var(--color-red)', color: '#fff', 
+              border: 'none', borderRadius: '4px', fontSize: '1.1rem', fontWeight: '900', 
+              cursor: 'pointer', transition: 'all 0.2s', letterSpacing: '1px'
+            }}
+            onClick={handleAccept}
+          >
+            接受任務，立即出發
+          </button>
+        </div>
       </div>
+
+      {showManual && <GameManualModal onClose={() => setShowManual(false)} />}
     </div>
   );
 }
