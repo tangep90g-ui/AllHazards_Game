@@ -1,18 +1,152 @@
 [
   {
-    "id": "event_aftershock_1",
-    "triggerTimeLeft": 120,
-    "name": "強烈餘震",
-    "description": "現場發生芮氏規模 5.0 餘震！若未能及早完成部分檢傷，將導致人員混亂！救援分數扣減 200 分。",
-    "type": "PENALTY",
-    "value": -200
+    "id": "evt_collapse_aftershock",
+    "scenarios": ["scenario_collapse"],
+    "triggerWindow": [128, 112],
+    "name": "芮氏 5.0 強烈餘震",
+    "publicName": "發生強烈餘震！",
+    "description": "受損結構二次掉落碎石，現場再發現 2 名遭波及傷患！",
+    "publicDescription": "大樓又搖晃掉下碎石了！現場多出 2 位受傷民眾！",
+    "type": "SPAWN_PATIENTS",
+    "value": 2,
+    "choices": [
+      {
+        "proLabel": "吹哨暫停熱區搜救 4 秒確保隊員安全 (+200)",
+        "pubLabel": "吹哨請隊員先退後避開落石 (+200 安全加分)",
+        "scoreDelta": 200,
+        "effect": "SAFE_PAUSE"
+      },
+      {
+        "proLabel": "不撤離強行搶救（額外救出 1 人但冒受傷風險）",
+        "pubLabel": "冒險衝進去多救 1 人（小心落石扣分！）",
+        "scoreDelta": -80,
+        "effect": "RISKY_RUSH"
+      }
+    ]
   },
   {
-    "id": "event_civilian_panic",
-    "triggerTimeLeft": 60,
-    "name": "人群恐慌爆發",
-    "description": "未能及時安撫，民眾開始隨處竄逃！場景中自動額外激增兩名嚴重傷病患！",
+    "id": "evt_train_smoke",
+    "scenarios": ["scenario_train"],
+    "triggerWindow": [128, 112],
+    "name": "翻覆車廂濃煙竄出",
+    "publicName": "車廂冒出濃煙！",
+    "description": "第 3 節車廂電線短路冒煙，特搜隊緊急救出 2 名車內受困乘客！",
+    "publicDescription": "車廂開始冒煙，消防隊剛從車裡救出 2 位乘客！",
     "type": "SPAWN_PATIENTS",
-    "value": 2
+    "value": 2,
+    "choices": [
+      {
+        "proLabel": "請求消防排煙並將處置區移往上風處 (+200)",
+        "pubLabel": "請消防隊排煙並把救護帳篷移到上風處 (+200)",
+        "scoreDelta": 200,
+        "effect": "SAFE_PAUSE"
+      },
+      {
+        "proLabel": "維持原地加速清運（濃煙影響處置效率）",
+        "pubLabel": "不換位置繼續搶救（濃煙會讓大家變慢）",
+        "scoreDelta": -60,
+        "effect": "RISKY_RUSH"
+      }
+    ]
+  },
+  {
+    "id": "evt_chem_wind",
+    "scenarios": ["scenario_chemical"],
+    "triggerWindow": [128, 112],
+    "name": "風向突變・刺激氣體擴散",
+    "publicName": "風向改變・濃煙飄過來了！",
+    "description": "下風處再發現 2 名吸入性嗆傷員工倒地！",
+    "publicDescription": "濃煙吹向旁邊廠區，又有 2 位工人嗆到倒地！",
+    "type": "SPAWN_PATIENTS",
+    "value": 2,
+    "choices": [
+      {
+        "proLabel": "立即啟動簡易除污並遷移下風處人員 (+220)",
+        "pubLabel": "馬上幫傷患沖水除污並移到上風安全區 (+220)",
+        "scoreDelta": 220,
+        "effect": "SAFE_PAUSE"
+      },
+      {
+        "proLabel": "略過除污直接送上救護車（污染擴散扣分）",
+        "pubLabel": "不沖水直接塞上救護車（救護員也被嗆到扣分！）",
+        "scoreDelta": -120,
+        "effect": "RISKY_RUSH"
+      }
+    ]
+  },
+  {
+    "id": "evt_stadium_surge",
+    "scenarios": ["scenario_stadium"],
+    "triggerWindow": [128, 112],
+    "name": "側門人潮二次推擠",
+    "publicName": "出口又有人跌倒推擠！",
+    "description": "看台通道再度傳出推擠，救護人員抬出 2 名傷患！",
+    "publicDescription": "旁邊出口又抬出 2 位被壓傷的觀眾！",
+    "type": "SPAWN_PATIENTS",
+    "value": 2,
+    "choices": [
+      {
+        "proLabel": "協調警力開闢單向救護專用通道 (+200)",
+        "pubLabel": "請警察拉開人群清出救護車專用道 (+200)",
+        "scoreDelta": 200,
+        "effect": "SAFE_PAUSE"
+      },
+      {
+        "proLabel": "不設管制線硬擠通過（動線受阻扣分）",
+        "pubLabel": "不拉封鎖線硬擠過去（人群塞住扣分）",
+        "scoreDelta": -80,
+        "effect": "RISKY_RUSH"
+      }
+    ]
+  },
+  {
+    "id": "evt_pileup_fire",
+    "scenarios": ["scenario_pileup"],
+    "triggerWindow": [128, 112],
+    "name": "追撞車陣油箱引燃",
+    "publicName": "事故車輛起火了！",
+    "description": "消防水線壓制火勢並脫困出 2 名重傷乘客！",
+    "publicDescription": "消防員撲滅火勢，從車裡救出 2 位重傷乘客！",
+    "type": "SPAWN_PATIENTS",
+    "value": 2,
+    "choices": [
+      {
+        "proLabel": "擴大熱區警戒半徑並由水線掩護撤離 (+200)",
+        "pubLabel": "拉大危險警戒圈，讓消防水線掩護救人 (+200)",
+        "scoreDelta": 200,
+        "effect": "SAFE_PAUSE"
+      },
+      {
+        "proLabel": "貼近燃燒車輛就地處置（高熱危害扣分）",
+        "pubLabel": "太靠近火燒車急救（危險扣分！）",
+        "scoreDelta": -100,
+        "effect": "RISKY_RUSH"
+      }
+    ]
+  },
+  {
+    "id": "evt_family_media",
+    "scenarios": ["all"],
+    "triggerWindow": [72, 56],
+    "name": "家屬與媒體湧入現場",
+    "publicName": "焦急的家屬衝進現場！",
+    "description": "大量家屬湧入詢問傷情，同時角落再發現 2 名待援傷患！",
+    "publicDescription": "許多家屬跑來找親人，角落又發現 2 位還沒檢查的傷患！",
+    "type": "SPAWN_PATIENTS",
+    "value": 2,
+    "choices": [
+      {
+        "proLabel": "於冷區設立家屬服務與媒體統一窗口 (+180)",
+        "pubLabel": "在外圍安全區設家屬詢問處安撫大家 (+180)",
+        "scoreDelta": 180,
+        "effect": "SAFE_PAUSE"
+      },
+      {
+        "proLabel": "放任家屬進入處置區（干擾急救動線）",
+        "pubLabel": "讓家屬擠進救護帳篷（救護員被卡住扣分）",
+        "scoreDelta": -90,
+        "effect": "RISKY_RUSH"
+      }
+    ]
   }
 ]

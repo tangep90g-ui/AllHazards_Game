@@ -4,6 +4,8 @@ node_modules/
 .env.*.local
 dist/
 dist-ssr/
+.vercel/
+.DS_Store
 *.local
 .vscode/
 

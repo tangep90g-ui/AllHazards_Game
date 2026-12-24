@@ -1,63 +1,135 @@
 export default class Patient {
-  constructor(id, x, y, template) {
+  constructor(id, x, y, template, rng = Math.random) {
     this.id = id;
     this.x = x;
     this.y = y;
-    this.templateName = template.name;
-    
-    // Support either 'crt' (new) or 'pulse' (old) from template
-    const crtRange = template.vitals.crt || [0.8, 1.8];
-    const respRange = template.vitals.respiration || [12, 20];
-    
-    // Generate random vitals
-    this.vitals = {
-      resp: this._randomRange(respRange[0], respRange[1]),
-      // CRT is a decimal value representing seconds
-      crt: this._randomDecimal(crtRange[0], crtRange[1]),
-      mentalRaw: template.vitals.mental[Math.floor(Math.random() * template.vitals.mental.length)]
-    };
-    
-    // Trauma symptom logic: if CRT > 2.0, assign a massive bleed or torso injury
-    this.vitals.traumaSymptom = null;
-    if (this.vitals.crt > 2.0) {
-      const symptoms = ['發現大量出血', '發現軀幹穿刺傷'];
-      this.vitals.traumaSymptom = symptoms[Math.floor(Math.random() * symptoms.length)];
-    }
+    this.templateId = template.id || template.name;
+    this.category = template.category || 'green';
 
-    // UI string for mental status
-    this.vitals.mental = template.mental_descriptions[this.vitals.mentalRaw];
-    
-    this.status = 'unknown'; 
+    const crtRange = template.vitals.crt || [0.8, 1.6];
+    const respRange = template.vitals.respiration || [14, 20];
+    const mentalList = template.vitals.mental || ['obedient_walking'];
+
+    const resp = this._randomRange(respRange[0], respRange[1], rng);
+    const crt = this._randomDecimal(crtRange[0], crtRange[1], rng);
+    const mentalRaw = mentalList[Math.floor(rng() * mentalList.length)];
+
+    this.vitals = {
+      resp,
+      initialResp: resp,
+      initialApnea: resp === 0,
+      airwayObstruction: Boolean(template.airwayObstruction),
+      airwayOpened: false,
+
+      crt,
+      initialCrt: crt,
+      hasMassiveBleed: Boolean(template.hasMassiveBleed) || crt > 2.2,
+      tourniquetApplied: false,
+
+      mentalRaw,
+      initialMentalRaw: mentalRaw,
+      traumaSymptomPro: template.traumaSymptomPro || (crt > 2.0 ? '發現肢體大量出血' : null),
+      traumaSymptomPublic: template.traumaSymptomPublic || (crt > 2.0 ? '傷口正在大量流血！' : null),
+      injuryPro: template.injuryPro || '外傷待評估',
+      injuryPublic: template.injuryPublic || '受傷等待檢查'
+    };
+
+    this.canDeteriorateToRed = Boolean(template.canDeteriorateToRed);
+    this.hasDeteriorated = false;
+    this.secondsUntreated = 0;
+
+    this.hp = this.category === 'black' && !this.vitals.airwayObstruction ? 0 : (this.category === 'red' ? 78 : 95);
+    this.isStabilized = false;
+    this.transported = false;
+    this.assignedVehicleId = null;
+    this.diedAvoidably = false;
+
+    this.status = 'unknown';
+    this.triageHistory = []; // [{ color, expectedAtTime, timestamp }]
     this.trueTriageStatus = this._calculateTrueStatus();
   }
 
-  _randomRange(min, max) {
+  _randomRange(min, max, rng) {
     if (min === max) return min;
-    return Math.floor(Math.random() * (max - min + 1)) + min;
+    return Math.floor(rng() * (max - min + 1)) + min;
   }
 
-  _randomDecimal(min, max) {
+  _randomDecimal(min, max, rng) {
     if (min === max) return min;
-    return parseFloat((Math.random() * (max - min) + min).toFixed(1));
+    return parseFloat((rng() * (max - min) + min).toFixed(1));
+  }
+
+  /**
+   * Perform START Airway Repositioning (Head-tilt / Chin-lift or Jaw-thrust)
+   * Returns true if breathing resumed.
+   */
+  openAirway() {
+    if (this.vitals.airwayOpened) return this.vitals.resp > 0;
+    this.vitals.airwayOpened = true;
+    if (this.vitals.airwayObstruction && this.hp > 0) {
+      this.vitals.resp = 28;
+      this.trueTriageStatus = 'red';
+      return true;
+    }
+    this.trueTriageStatus = this._calculateTrueStatus();
+    return false;
+  }
+
+  /**
+   * Apply Tourniquet for massive hemorrhage (10s TST / START LSI)
+   */
+  applyTourniquet() {
+    if (!this.vitals.hasMassiveBleed || this.vitals.tourniquetApplied) return false;
+    this.vitals.tourniquetApplied = true;
+    // Tourniquet controls further shock progression, though initial START tag remains RED
+    this.vitals.crt = Math.max(1.8, parseFloat((this.vitals.crt - 0.8).toFixed(1)));
+    return true;
+  }
+
+  /**
+   * Dynamic physiology tick called every second for unstabilized patients
+   */
+  tickDeterioration(difficultyMultiplier = 1) {
+    if (this.transported || this.isStabilized || this.hp <= 0) return false;
+    this.secondsUntreated += 1;
+
+    // Latent internal-bleeding / burn shock patient transitioning from Yellow -> Red
+    const thresholdSec = Math.round(42 / difficultyMultiplier);
+    if (this.canDeteriorateToRed && !this.hasDeteriorated && this.secondsUntreated >= thresholdSec) {
+      this.hasDeteriorated = true;
+      this.vitals.crt = 2.8;
+      this.vitals.initialCrt = 2.8;
+      this.vitals.resp = Math.max(this.vitals.resp, 32);
+      this.vitals.traumaSymptomPro = '休克惡化：末梢冰冷、微血管充填延長';
+      this.vitals.traumaSymptomPublic = '狀況惡化！臉色發白、回血變超慢！';
+      this.trueTriageStatus = 'red';
+      return true; // Notify UI that patient deteriorated
+    }
+    return false;
   }
 
   _calculateTrueStatus() {
-    const { resp, crt, mentalRaw } = this.vitals;
-    
-    // 1. Walk check (handled by template/manager usually, but here for ground truth)
+    const { resp, initialCrt, crt, mentalRaw, airwayObstruction, airwayOpened } = this.vitals;
+
+    // 1. Walking -> Green
     if (mentalRaw === 'obedient_walking') return 'green';
 
-    // 2. Respiration
-    if (resp === 0) return 'black';
+    // 2. Respiration & Airway
+    if (resp === 0) {
+      // Under START, an obstructed airway patient who recovers breathing upon airway opening is RED
+      if (airwayObstruction && !airwayOpened) return 'red';
+      return 'black';
+    }
     if (resp > 30) return 'red';
-    
-    // 3. Perfusion (CRT)
-    if (crt > 2.0 || crt === 0) return 'red';
-    
-    // 4. Mental Status
+
+    // 3. Perfusion (CRT) — use initialCrt so applying a tourniquet doesn't penalize tagging RED
+    const effectiveCrt = Math.max(initialCrt || 0, crt || 0);
+    if (effectiveCrt > 2.0 || (crt === 0 && resp === 0)) return 'red';
+
+    // 4. Mental status
     if (mentalRaw === 'unconscious' || mentalRaw === 'confused_immobile') return 'red';
     if (mentalRaw === 'obedient_immobile') return 'yellow';
-    
-    return 'red'; 
+
+    return 'red';
   }
 }

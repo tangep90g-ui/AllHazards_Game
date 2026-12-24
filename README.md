@@ -1,79 +1,62 @@
-# AllHazards: Frontline Commander (全災害救護指揮官)
+# AllHazards v2.0：大新竹大量傷病患 3D 應變模擬系統
 
+[![Version](https://img.shields.io/badge/Version-2.0.0-06b6d4?style=for-the-badge)](https://github.com/tangep90g-ui/AllHazards_Game/releases)
 [![Vite](https://img.shields.io/badge/Vite-B73BFE?style=for-the-badge&logo=vite&logoColor=FFD62E)](https://vitejs.dev/)
 [![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://reactjs.org/)
+[![Three.js](https://img.shields.io/badge/Three.js-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
 
-[繁體中文](#繁體中文) | [English](#english)
+## 專案簡介
+
+**AllHazards v2.0** 是一款結合 **Three.js 360° 真 3D 災害現場**、**ICS 事故指揮系統四大專精角色**與**「專業戰術版 ↔ 民眾白話版」即時雙介面切換**的大量傷病患（MCI）應變訓練平台，並完整導入大新竹地區（新竹市 10 大分隊 `91/92` 雙車、新竹縣與苗栗縣跨轄支援、大新竹 5 家急救責任醫院）真實編制。
+
+- **標準作業程序手冊 (PDF)**：`docs/AllHazards_MCI_SOP_v2.pdf`
+
+### v2.0 核心特色
+1. **Three.js 真 3D 自由視角路口舞台**：支援手指／滑鼠 360° 旋轉俯仰與縮放、日夜光影切換、冒煙起火事故熱區、立體四色檢傷地墊、動態急救救護員與閃燈進出集結格的 3D 台灣 119 救護車。
+2. **四大 ICS 角色專精玩法（AI 隊友即時協作）**：開局可選擇扮演 **檢傷官、處置官、後送官、現場指揮官**，消除繁瑣分頁切換，並支援結算後「同一場事故換角色重玩」。
+3. **START 暨 10s TST 臨床擬真**：微血管充填時間（CRT 實際秒數）與大出血觀察、無呼吸先暢通呼吸道分支、止血帶救命處置（LSI）、潛伏內出血休克惡化與重行檢傷（Re-Triage）。
+4. **「車走人也走」連動與大新竹五院分流**：派車離場同步帶走 2 名現場照護救護員；內建派車後果預覽、黃＋綠／綠×3 共乘、黑傷白布覆蓋，串聯新竹臺大、新竹馬偕、新竹國泰、南門醫院、竹北東元／頭份為恭。
+5. **多學員演練履歷與五維能力成長檢討分頁**：記錄個人與全體學員歷次成績，繪製 0–100 綜合應變指數進步折線圖、五角能力雷達圖、弱點訓練處方箋與 CSV 訓練報表匯出。
 
 ---
 
-<a name="繁體中文"></a>
+## 本機開發與啟動
 
-## 🇹🇼 專案介紹 (Traditional Chinese)
+```bash
+git clone https://github.com/tangep90g-ui/AllHazards_Game.git
+cd AllHazards_Game
+npm install
+npm run dev
+```
 
-**AllHazards: Frontline Commander** 是一款沉浸式的全災害救護模擬練習平台。玩家將扮演現場總指揮 (Incident Commander)，在壓力環境下執行大量的檢傷分類 (Triage)、急救處置與資源調度。
-
-### 核心功能
-*   **START 檢傷系統**：精確模擬「呼吸、血液循環、意識」的三步驟評估，實作精準的點擊式檢傷操作。
-*   **現場指揮中心 (ICP)**：具備動態地圖與任務清單，挑戰玩家在限時內的決策優先級。
-*   **全球即時排行榜**：整合 Supabase Realtime 技術，讓全球玩家的成績即時跳動同步。
-*   **戰術地圖模態框**：支援即時設置 ICP、救護站與集結區。
-
-### 技術堆疊
-*   **前端**：React.js + Vite
-*   **風格**：Glassmorphism (玻璃擬態) 暗色調 UI
-*   **後端/資料庫**：Supabase (PostgreSQL + Realtime)
-*   **部署**：Vercel
+選用雲端排行榜環境變數（`.env`）：
+```env
+VITE_SUPABASE_URL=your_supabase_url
+VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+```
 
 ---
 
-<a name="english"></a>
+## GitHub 分支架構與進版 SOP（Semantic Versioning）
 
-## 🇺🇸 Project Introduction (English)
+- **`master`**：正式上線主分支（對應 Vercel 正式主網址，目前為 `v2.0.0`）。
+- **`v1-legacy`**（Tag `v1.0.0`）：初版 2D 戰術指揮中心永久封存分支（Vercel 自動保留獨立分支預覽網址供歷史對照）。
+- **`v2-hsinchu-3d`**：v2 大新竹 3D 系列開發整合分支。
 
-**AllHazards: Frontline Commander** is an immersive disaster simulation platform. Players take on the role of an Incident Commander, performing mass casualty triage, emergency treatment, and resource dispatch under high-pressure scenarios.
+### 日後新增功能的標準進版步驟
+```bash
+# 1. 開啟新功能分支（不影響線上正式版）
+git checkout -b feat/新功能名稱
 
-### Key Features
-*   **START Triage System**: Precise simulation of the "Respiration, Perfusion, Mental Status" assessment with a tactical click-based interface.
-*   **Incident Command Post (ICP)**: Dynamic map and action checklist to challenge decision-making priorities under time constraints.
-*   **Global Realtime Leaderboard**: Powered by Supabase Realtime, synchronized instantly across all players worldwide.
-*   **Tactical Placement**: Integrated map modals for strategic placement of medical post and decontamination zones.
+# 2. 提交並推上 GitHub（Vercel 會自動產生獨立測試預覽網址）
+git add .
+git commit -m "feat: 簡述新功能內容"
+git push -u origin feat/新功能名稱
 
-### Technical Stack
-*   **Frontend**: React.js + Vite
-*   **Aesthetics**: Glassmorphism Dark Mode UI
-*   **Database/Backend**: Supabase (PostgreSQL + Realtime)
-*   **Deployment**: Vercel
-
----
-
-## 🛠️ 本地安裝 / Local Setup
-
-1.  **Clone the project**:
-    ```bash
-    git clone https://github.com/tangep90g-ui/AllHazards_Game.git
-    cd AllHazards_Game
-    ```
-
-2.  **Install dependencies**:
-    ```bash
-    npm install
-    ```
-
-3.  **Setup Environment Variables**:
-    Create a `.env` file in the root and fill in your Supabase credentials:
-    ```env
-    VITE_SUPABASE_URL=your_supabase_url
-    VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-    ```
-
-4.  **Run locally**:
-    ```bash
-    npm run dev
-    ```
-
----
-
-## 📄 License
-MIT License. Created by [Your Name/Handle].
+# 3. 測試無誤後合併回 master 並打上新版號標籤（例如 v2.1.0）
+git checkout master
+git merge feat/新功能名稱
+git tag -a v2.1.0 -m "v2.1.0: 版本更新摘要"
+git push origin master --tags
+```

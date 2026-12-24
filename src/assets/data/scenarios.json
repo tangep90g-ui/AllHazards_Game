@@ -1,57 +1,115 @@
 [
   {
     "id": "scenario_collapse",
-    "title": "商業大樓倒塌",
-    "subtitle": "特大建築物崩塌事件 (STRUCTURAL COLLAPSE)",
+    "title": "東區光復路商業大樓氣爆",
+    "publicTitle": "新竹光復路大樓氣爆倒塌",
+    "subtitle": "新竹市第二大隊轄區・建築崩塌 (STRUCTURAL COLLAPSE)",
+    "publicSubtitle": "新竹市東區・牆壁倒塌多人受困",
     "bgImage": "/bg_collapse.png",
+    "hazardTag": "crush",
+    "district": "east",
+    "primaryBranches": ["三民", "光復", "埔頂"],
+    "mutualBranches": [
+      { "name": "竹北", "county": "竹縣", "eta": 14 },
+      { "name": "二重", "county": "竹縣", "eta": 16 }
+    ],
     "dispatchData": {
-      "location": "第 7 區 - 商業混合大樓",
-      "report": "發生嚴重氣爆，建築物部分崩塌。回報現場燃燒中，目視逾 10 人員受困與倒臥街區，亟需救援！",
-      "suggestion": "救護 91 (ALS 車輛) 作為先遣小隊 (First Responder)。"
+      "location": "新竹市東區 — 光復路二段商業混合大樓",
+      "report": "大樓低樓層發生嚴重瓦斯氣爆並部分崩塌。新竹市消防局已派遣光復、三民分隊 91/92 雙車先遣趕赴現場，目視逾 10 名民眾倒臥街區！",
+      "publicReport": "新竹市光復路大樓發生氣爆！光復與三民分隊的 91、92 救護車已趕到現場，請幫忙分類傷勢並分流送往新竹臺大、馬偕、國泰與南門醫院！",
+      "suggestion": "留意「車走人也走」：每派出一台救護車會帶走 2 名現場照顧救護員；車力吃緊時立即申請新竹縣跨轄支援。",
+      "publicSuggestion": "救護車開走時，車上的 2 位救護員也會一起離開！不要太早把車全部派去載輕傷喔！"
     }
   },
   {
     "id": "scenario_train",
-    "title": "高速鐵路出軌翻覆",
-    "subtitle": "軌道運輸重大事故 (TRAIN DERAILMENT)",
+    "title": "六家軌道區間列車出軌翻覆",
+    "publicTitle": "新竹高鐵聯絡線列車出軌",
+    "subtitle": "竹市竹縣交界・軌道運輸重大事故 (TRAIN DERAILMENT)",
+    "publicSubtitle": "頭前溪橋南岸・多節車廂傾斜冒煙",
     "bgImage": "/bg_train.png",
+    "hazardTag": "blunt",
+    "district": "east_north",
+    "primaryBranches": ["埔頂", "金山", "三民"],
+    "mutualBranches": [
+      { "name": "竹北", "county": "竹縣", "eta": 11 },
+      { "name": "光明", "county": "竹縣", "eta": 13 },
+      { "name": "竹南", "county": "苗栗", "eta": 20 }
+    ],
     "dispatchData": {
-      "location": "北區隧道出口 - 高鐵 812 次列車",
-      "report": "高鐵傳出出軌事故，多節車廂翻覆且冒煙。車內受困人數不明，估計至少 30+ 傷患，請求重傷處理隊！",
-      "suggestion": "救護 91 (ALS) 快速抵達並建立初期指揮所。"
+      "location": "新竹市東區千甲／頭前溪南岸軌道段",
+      "report": "列車出軌導致多節車廂傾斜冒煙。埔頂、金山分隊 91/92 車組先遣抵達，大量乘客遭受高速鈍挫傷，鄰近竹北東元與市區醫院待命收治！",
+      "publicReport": "列車在頭前溪旁出軌傾斜！埔頂跟金山分隊救護車已經到場，需要跨過大橋與新竹縣竹北、光明分隊一起合作把傷患送醫！",
+      "suggestion": "善用「黃＋綠共乘」與「竹北東元醫院」跨區分流，避免市區新竹臺大與馬偕急診塞爆。",
+      "publicSuggestion": "黃牌骨折傷患可以順便載 1 位綠牌輕傷一起共乘，還能分流送到竹北東元醫院！"
     }
   },
   {
     "id": "scenario_chemical",
-    "title": "化學工廠嚴重氣爆",
-    "subtitle": "工業區化學災害 (CHEMICAL EXPLOSION)",
+    "title": "竹科園區化工廠反應槽氣爆",
+    "publicTitle": "新竹園區化工廠爆炸濃煙",
+    "subtitle": "東區園區周邊・化災暨燒燙傷 (HAZMAT & BURN MCI)",
+    "publicSubtitle": "園區廠房爆炸・多人燙傷與濃煙嗆傷",
     "bgImage": "/bg_chemical.png",
+    "hazardTag": "burn",
+    "district": "science_park",
+    "primaryBranches": ["金山", "明湖", "光復"],
+    "mutualBranches": [
+      { "name": "寶山", "county": "竹縣", "eta": 12 },
+      { "name": "二重", "county": "竹縣", "eta": 14 },
+      { "name": "頭份", "county": "苗栗", "eta": 19 }
+    ],
     "dispatchData": {
-      "location": "大園工業區 - 德信化學工廠",
-      "report": "反應槽發生劇烈爆炸，現場有不明化學物質外洩。目視多名員工燒傷與吸入性受傷倒地，急需除污配置！",
-      "suggestion": "救護 91 (ALS) 通報 HAZMAT 小組並進行先遣檢傷。"
+      "location": "新竹科學園區南側工業區 — 精密化學廠",
+      "report": "反應槽爆炸伴隨刺激性氣體外洩，金山、明湖分隊 91/92 雙車組趕抵上風處。多名員工遭受燒燙傷與吸入性嗆傷，急需重度級醫院收治！",
+      "publicReport": "園區附近的化工廠發生大爆炸冒出刺鼻濃煙！金山與明湖分隊趕到現場，許多工人被嗆到呼吸急促，可呼叫新竹縣寶山分隊支援！",
+      "suggestion": "吸入性嗆傷極易呼吸 >30 次/分或呼吸道阻塞，紅傷優先送往新竹臺大、新竹馬偕或竹北東元。",
+      "publicSuggestion": "嗆傷的人呼吸很容易超過 30 次，紅牌重傷一定要送新竹臺大、馬偕或東元等大醫院（南門沒有重傷床喔）！"
     }
   },
   {
     "id": "scenario_stadium",
-    "title": "大型演唱會人群踩踏",
-    "subtitle": "推擠踩踏大規模傷亡 (STADIUM STAMPEDE)",
+    "title": "新竹市立體育館散場推擠踩踏",
+    "publicTitle": "新竹體育館大型活動踩踏",
+    "subtitle": "公園路體育館・大規模創傷性窒息 (STADIUM STAMPEDE)",
+    "publicSubtitle": "散場出口嚴重推擠・多人窒息倒地",
     "bgImage": "/bg_stadium.png",
+    "hazardTag": "asphyxia",
+    "district": "central",
+    "primaryBranches": ["三民", "竹光", "中山"],
+    "mutualBranches": [
+      { "name": "竹北", "county": "竹縣", "eta": 13 },
+      { "name": "光明", "county": "竹縣", "eta": 15 }
+    ],
     "dispatchData": {
-      "location": "中心體育館 - 三號出口通道",
-      "report": "演唱會散場時發生人群推擠踩踏，現場極度混亂。回報有大量人員倒地且無呼吸脈搏，急需心肺復甦救援！",
-      "suggestion": "救護 91 (ALS) 建立傷患集中區 (Treatment Area)。"
+      "location": "新竹市東區公園路 — 市立體育館出口通道",
+      "report": "大型晚會散場發生嚴重推擠踩踏，三民、竹光、中山分隊 91/92 車組抵達。多名民眾創傷性窒息無呼吸，務必先暢通呼吸道確認能否恢復呼吸！",
+      "publicReport": "新竹體育館散場時大家跌倒擠成一團！三民、竹光、中山分隊救護車已趕到，看到沒呼吸的人先點「打開呼吸道」搶救看看！",
+      "suggestion": "距離市區四家醫院車程皆短（3~5 分鐘），但須嚴格控管紅傷床位分配，避免單一急診超載。",
+      "publicSuggestion": "雖然離市區醫院很近，但如果把紅牌全部塞給同一家醫院還是會爆滿扣分喔！"
     }
   },
   {
     "id": "scenario_pileup",
-    "title": "國道連環追撞火燒車",
-    "subtitle": "國道多車連環事故 (MULTI-VEHICLE PILEUP)",
+    "title": "國道一號香山交流道連環火燒車",
+    "publicTitle": "國道新竹香山段濃霧連環車禍",
+    "subtitle": "竹市南端竹苗交界・多車追撞起火 (HIGHWAY PILEUP)",
+    "publicSubtitle": "多車追撞起火・竹市與苗栗竹南聯合救援",
     "bgImage": "/bg_pileup.png",
+    "hazardTag": "bleed",
+    "district": "south",
+    "primaryBranches": ["香山", "朝山", "南寮"],
+    "mutualBranches": [
+      { "name": "竹南", "county": "苗栗", "eta": 11 },
+      { "name": "頭份", "county": "苗栗", "eta": 13 },
+      { "name": "寶山", "county": "竹縣", "eta": 14 }
+    ],
     "dispatchData": {
-      "location": "中山高南下 35K 處 - 五楊高架段",
-      "report": "濃霧導致多部聯結車與客運連環追撞，兩車起火。目視數人受困車內且有多人彈出車外，請求特搜支援！",
-      "suggestion": "救護 91 (ALS) 在安全區域建立 ICP 並確認檢傷權益。"
+      "location": "國道 1 號南下 103K — 新竹香山系統路段",
+      "report": "濃霧導致客運與多部轎車連環追撞起火。香山、朝山分隊 91/92 先遣到場，多名傷患肢體大出血；因位處南端，苗栗縣竹南、頭份分隊可快速跨轄支援！",
+      "publicReport": "高速公路香山路段發生十幾台車連環車禍！香山、朝山分隊已到場止血救人，因為靠近苗栗，呼叫苗栗【竹南 91、頭份 91】支援超快！",
+      "suggestion": "市區醫院往返車程較長，務必提早呼叫苗栗竹南／頭份與竹縣寶山跨縣市救護車支援，避免現場缺車又缺人！",
+      "publicSuggestion": "這裡離市區醫院比較遠，救護車來回比較久，一定要提早呼叫苗栗竹南、頭份的救護車來幫忙！"
     }
   }
 ]

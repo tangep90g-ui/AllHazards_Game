@@ -1,41 +1,126 @@
 [
-  {"name":"P1","vitals":{"respiration":[15,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P2","vitals":{"respiration":[12,18],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P3","vitals":{"respiration":[14,19],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P4","vitals":{"respiration":[16,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P5","vitals":{"respiration":[13,17],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P6","vitals":{"respiration":[15,19],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P7","vitals":{"respiration":[12,16],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P8","vitals":{"respiration":[14,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P9","vitals":{"respiration":[13,18],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P10","vitals":{"respiration":[16,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P11","vitals":{"respiration":[15,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P12","vitals":{"respiration":[12,18],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P13","vitals":{"respiration":[14,19],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P14","vitals":{"respiration":[16,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P15","vitals":{"respiration":[13,17],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P16","vitals":{"respiration":[15,19],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P17","vitals":{"respiration":[12,16],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P18","vitals":{"respiration":[14,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，傳但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P19","vitals":{"respiration":[13,18],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P20","vitals":{"respiration":[16,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P21","vitals":{"respiration":[15,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P22","vitals":{"respiration":[12,18],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P23","vitals":{"respiration":[14,19],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P24","vitals":{"respiration":[16,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P25","vitals":{"respiration":[13,17],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P26","vitals":{"respiration":[15,19],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P27","vitals":{"respiration":[12,16],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P28","vitals":{"respiration":[14,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P29","vitals":{"respiration":[13,18],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P30","vitals":{"respiration":[16,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"P31","vitals":{"respiration":[15,20],"crt":[0.6,1.4],"mental":["obedient_walking"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"Y1","vitals":{"respiration":[12,28],"crt":[0.8,1.6],"mental":["obedient_immobile"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"Y2","vitals":{"respiration":[14,28],"crt":[0.8,1.6],"mental":["obedient_immobile"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"Y3","vitals":{"respiration":[16,27],"crt":[0.8,1.6],"mental":["obedient_immobile"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"Y4","vitals":{"respiration":[12,26],"crt":[0.8,1.6],"mental":["obedient_immobile"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"R1","vitals":{"respiration":[31,45],"crt":[0.8,1.6],"mental":["obedient_immobile"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"R2","vitals":{"respiration":[12,28],"crt":[2.4,4.5],"mental":["confused_immobile"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"R3","vitals":{"respiration":[12,20],"crt":[0.8,1.6],"mental":["unconscious"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}},
-  {"name":"B1","vitals":{"respiration":[0,0],"crt":[0,0],"mental":["unconscious"]},"mental_descriptions":{"obedient_walking":"神情驚恐但清醒，能聽從指令且具備行走能力","obedient_immobile":"意識清楚能聽從指令，但骨折無法移動","confused_immobile":"眼神渙散、對聲音無確實回應","unconscious":"對痛覺與聲音皆無反應"}}
+  {
+    "id": "G_ABR",
+    "category": "green",
+    "tags": ["all"],
+    "vitals": { "respiration": [14, 20], "crt": [0.8, 1.5], "mental": ["obedient_walking"] },
+    "injuryPro": "前臂多處擦挫傷，情緒驚恐但可自行行走",
+    "injuryPublic": "手臂擦傷破皮，雖然嚇壞了但自己走得動"
+  },
+  {
+    "id": "G_GLASS",
+    "category": "green",
+    "tags": ["crush", "blunt", "bleed"],
+    "vitals": { "respiration": [16, 22], "crt": [0.9, 1.6], "mental": ["obedient_walking"] },
+    "injuryPro": "臉部飛濺玻璃淺層割傷，對答切題可行走",
+    "injuryPublic": "臉被碎玻璃割傷流了一點血，可以自己走路"
+  },
+  {
+    "id": "G_SMOKE",
+    "category": "green",
+    "tags": ["burn", "crush"],
+    "vitals": { "respiration": [18, 24], "crt": [1.0, 1.6], "mental": ["obedient_walking"] },
+    "injuryPro": "輕微濃煙嗆咳，無喘鳴音，可自行走動求助",
+    "injuryPublic": "吸到一點煙一直咳嗽，但呼吸順暢、自己走得動"
+  },
+  {
+    "id": "G_SPRAIN",
+    "category": "green",
+    "tags": ["asphyxia", "blunt"],
+    "vitals": { "respiration": [15, 21], "crt": [0.8, 1.4], "mental": ["obedient_walking"] },
+    "injuryPro": "右踝扭傷跛行，意識清楚可配合指令移動",
+    "injuryPublic": "腳踝扭傷一跛一跛的，還是可以自己走到安全區"
+  },
+  {
+    "id": "Y_TIBIA",
+    "category": "yellow",
+    "tags": ["all", "blunt", "crush"],
+    "vitals": { "respiration": [16, 24], "crt": [1.0, 1.7], "mental": ["obedient_immobile"] },
+    "injuryPro": "左脛腓骨閉鎖性骨折變形，無法站立，末梢灌流正常",
+    "injuryPublic": "左小腿骨折彎曲站不起來，但講話清楚、沒有大流血"
+  },
+  {
+    "id": "Y_PELVIS_DETERIORATE",
+    "category": "yellow",
+    "tags": ["crush", "blunt", "bleed"],
+    "canDeteriorateToRed": true,
+    "vitals": { "respiration": [20, 26], "crt": [1.5, 1.9], "mental": ["obedient_immobile"] },
+    "injuryPro": "骨盆擠壓疼痛無法移動（潛在腹腔內出血，需密切追蹤惡化）",
+    "injuryPublic": "骨盆被重物壓傷走不動（小心！放太久可能會內出血變嚴重）"
+  },
+  {
+    "id": "Y_BURN_MOD",
+    "category": "yellow",
+    "tags": ["burn"],
+    "canDeteriorateToRed": true,
+    "vitals": { "respiration": [20, 27], "crt": [1.2, 1.8], "mental": ["obedient_immobile"] },
+    "injuryPro": "雙下肢二度燒燙傷約 15% TBSA，疼痛難行，呼吸道尚暢通",
+    "injuryPublic": "雙腿被燙傷起水泡痛到走不動，目前呼吸和意識還算正常"
+  },
+  {
+    "id": "Y_SPINE",
+    "category": "yellow",
+    "tags": ["blunt", "asphyxia"],
+    "vitals": { "respiration": [14, 22], "crt": [0.9, 1.6], "mental": ["obedient_immobile"] },
+    "injuryPro": "背部撞擊疑腰椎損傷、下肢麻木無法行走，生命徵象穩定",
+    "injuryPublic": "背部重摔後雙腳麻麻的動不了，但呼吸平穩、對答清楚"
+  },
+  {
+    "id": "R_FEMORAL_BLEED",
+    "category": "red",
+    "tags": ["all", "bleed", "crush"],
+    "hasMassiveBleed": true,
+    "vitals": { "respiration": [24, 30], "crt": [2.6, 4.2], "mental": ["obedient_immobile"] },
+    "traumaSymptomPro": "右側大腿噴射狀動脈大出血",
+    "traumaSymptomPublic": "右大腿正在大量噴血！",
+    "injuryPro": "右股動脈穿刺傷大量出血，膚色蒼白冷汗",
+    "injuryPublic": "右大腿被刺傷大量流血，臉色蒼白冒冷汗"
+  },
+  {
+    "id": "R_INHALATION_TACHYPNEA",
+    "category": "red",
+    "tags": ["burn", "asphyxia", "all"],
+    "vitals": { "respiration": [33, 44], "crt": [1.4, 1.9], "mental": ["obedient_immobile"] },
+    "traumaSymptomPro": "嚴重呼吸窘迫・輔助呼吸肌收縮",
+    "traumaSymptomPublic": "胸口劇烈起伏、喘不過氣！",
+    "injuryPro": "吸入性嗆傷／張力性氣胸徵象，呼吸極度急促 (>30/分)",
+    "injuryPublic": "吸進濃煙或胸口重創，呼吸非常急促（每分鐘超過 30 次）"
+  },
+  {
+    "id": "R_TBI_CONFUSED",
+    "category": "red",
+    "tags": ["blunt", "crush", "asphyxia", "all"],
+    "vitals": { "respiration": [14, 24], "crt": [1.2, 1.8], "mental": ["confused_immobile", "unconscious"] },
+    "injuryPro": "頭部鈍創伴隨意識混亂／昏迷，無法遵從簡單指令",
+    "injuryPublic": "頭部撞傷後眼神渙散、叫他握握手完全沒反應"
+  },
+  {
+    "id": "R_TORSO_SHOCK",
+    "category": "red",
+    "tags": ["bleed", "blunt", "crush"],
+    "hasMassiveBleed": true,
+    "vitals": { "respiration": [26, 36], "crt": [2.8, 4.5], "mental": ["confused_immobile"] },
+    "traumaSymptomPro": "發現軀幹穿刺傷與休克徵象",
+    "traumaSymptomPublic": "胸腹嚴重受傷流血、快休克了！",
+    "injuryPro": "胸腹部穿刺傷合併出血性休克，末梢冰冷",
+    "injuryPublic": "肚子嚴重受傷流血，手腳冰冷、意識迷糊"
+  },
+  {
+    "id": "R_AIRWAY_OBSTRUCTED",
+    "category": "red",
+    "tags": ["asphyxia", "crush", "burn", "all"],
+    "airwayObstruction": true,
+    "vitals": { "respiration": [0, 0], "crt": [2.2, 3.2], "mental": ["unconscious"] },
+    "injuryPro": "昏迷仰躺舌根後倒阻塞呼吸道（暢通呼吸道後可恢復微弱呼吸！）",
+    "injuryPublic": "昏倒後下巴垂下堵住呼吸（試著幫他抬下巴打開呼吸道！）"
+  },
+  {
+    "id": "B_APNEA",
+    "category": "black",
+    "tags": ["all"],
+    "airwayObstruction": false,
+    "vitals": { "respiration": [0, 0], "crt": [0, 0], "mental": ["unconscious"] },
+    "injuryPro": "致命性多重創傷，暢通呼吸道後仍無自發呼吸與循環跡象",
+    "injuryPublic": "傷勢過重，幫他打開呼吸道後仍然完全沒有呼吸"
+  }
 ]

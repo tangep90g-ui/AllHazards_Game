@@ -1,87 +1,303 @@
-:root {
-  --bg-dark: #07070b;
-  --bg-panel: rgba(20, 20, 28, 0.7);
-  --border-neon: rgba(0, 255, 204, 0.3);
-  --text-main: #f0f0f5;
-  --text-dim: #8b8b99;
-  
-  --color-red: #ff3333;
-  --color-yellow: #ffcc00;
-  --color-green: #00cc66;
-  --color-black: #1a1a1a;
-  
-  --header-h: 70px;
-  --nav-h: 55px;
-  
-  --glitch-animation: glitch 1.5s infinite;
+/* ==========================================================================
+   AllHazards Dual-Skin Design System (專業戰術混搭版 [pro] ↔ 民眾白話推廣版 [public])
+   Mobile-First + Desktop Adaptive
+   ========================================================================== */
+
+:root,
+html[data-skin="pro"] {
+  --bg-app: #070b14;
+  --bg-dark: #070b14;
+  --bg-header: rgba(11, 17, 32, 0.96);
+  --bg-surface: #0d1424;
+  --bg-panel: rgba(15, 23, 42, 0.92);
+  --bg-card: #111827;
+  --bg-card-elevated: #182236;
+  --bg-subtle: rgba(34, 211, 238, 0.08);
+  --bg-overlay: rgba(3, 7, 18, 0.82);
+
+  --border-neon: rgba(34, 211, 238, 0.32);
+  --border-main: rgba(34, 211, 238, 0.28);
+  --border-subtle: rgba(148, 163, 184, 0.16);
+
+  --text-main: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-dim: #8b9bb4;
+
+  --color-primary: #22d3ee;
+  --accent: #22d3ee;
+  --accent-fg: #042f2e;
+  --accent-soft: rgba(34, 211, 238, 0.14);
+
+  --color-red: #dc2626;
+  --color-yellow: #eab308;
+  --color-green: #16a34a;
+  --color-black: #1f2937;
+  --timer-color: #f87171;
+
+  --radius-card: 10px;
+  --radius-btn: 8px;
+  --radius-pill: 6px;
+
+  --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(34, 211, 238, 0.06);
+  --font-num: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html[data-skin="public"] {
+  --bg-app: #fff8f1;
+  --bg-dark: #fff8f1;
+  --bg-header: rgba(255, 255, 255, 0.96);
+  --bg-surface: #fff1e0;
+  --bg-panel: rgba(255, 255, 255, 0.96);
+  --bg-card: #ffffff;
+  --bg-card-elevated: #fffaf5;
+  --bg-subtle: #ffedd5;
+  --bg-overlay: rgba(30, 41, 59, 0.55);
+
+  --border-neon: #fdba74;
+  --border-main: #fdba74;
+  --border-subtle: #fed7aa;
+
+  --text-main: #1e293b;
+  --text-secondary: #334155;
+  --text-dim: #64748b;
+
+  --color-primary: #ea580c;
+  --accent: #ea580c;
+  --accent-fg: #ffffff;
+  --accent-soft: #ffedd5;
+
+  --color-red: #ef4444;
+  --color-yellow: #facc15;
+  --color-green: #22c55e;
+  --color-black: #475569;
+  --timer-color: #dc2626;
+
+  --radius-card: 20px;
+  --radius-btn: 16px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 8px 24px rgba(194, 65, 12, 0.08);
+  --font-num: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Microsoft JhengHei', sans-serif;
 }
 
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  -webkit-tap-highlight-color: transparent;
 }
 
-body {
-  font-family: 'Inter', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  background-color: var(--bg-dark);
-  color: var(--text-main);
-  overflow: hidden; 
-  user-select: none;
-}
-
-.glass-panel {
-  background: var(--bg-panel);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--border-neon);
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
-}
-
-.triage-btn {
-  transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  cursor: pointer;
-}
-
-.triage-btn:-active {
-  transform: scale(0.95);
-}
-
-.triage-btn.red { background-color: var(--color-red); color: white; border: 2px solid #ff9999; box-shadow: 0 0 15px rgba(255, 51, 51, 0.5); }
-.triage-btn.yellow { background-color: var(--color-yellow); color: black; border: 2px solid #ffee99; box-shadow: 0 0 15px rgba(255, 204, 0, 0.5); }
-.triage-btn.green { background-color: var(--color-green); color: white; border: 2px solid #99ffcc; box-shadow: 0 0 15px rgba(0, 204, 102, 0.5); }
-.triage-btn.black { background-color: var(--color-black); color: white; border: 2px solid #666; box-shadow: 0 0 15px rgba(26, 26, 26, 0.5); }
-
-/* Warning Strip pattern */
-.warning-strip {
-  background: repeating-linear-gradient(
-    45deg,
-    #ffcc00,
-    #ffcc00 10px,
-    #000 10px,
-    #000 20px
-  );
-  height: 4px;
+html,
+body,
+#root {
   width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  user-select: none;
+  transition: background-color 0.22s ease, color 0.22s ease;
 }
 
-
-
-/* AllHazards Game Styling */
-
-/* Tactical Board Animations */
-@keyframes pulse {
-  0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-  50% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; boxShadow: 0 0 20px rgba(0,255,204,0.6); }
-  100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+button,
+input,
+select {
+  font-family: inherit;
 }
 
-.button-pulse {
-  animation: button-pulse 2s infinite;
+.app-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--text-main);
 }
 
-@keyframes button-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255, 51, 51, 0.4); }
-  70% { box-shadow: 0 0 0 10px rgba(255, 51, 51, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 51, 51, 0); }
+.glass-panel,
+.ah-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-main);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  transition: background-color 0.2s ease, border-color 0.2s ease, border-radius 0.2s ease, transform 0.15s ease;
+}
+
+.ah-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.ah-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: var(--radius-btn);
+  font-weight: 800;
+  cursor: pointer;
+  border: none;
+  transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ah-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.ah-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Responsive Workspace Layout: Mobile single-pane + Bottom Tabs, Desktop 3-column */
+.cmd-workspace {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+  min-height: 0;
+}
+
+.cmd-left-rail {
+  display: none;
+}
+
+.cmd-center-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  min-width: 0;
+}
+
+.cmd-right-panel {
+  display: none;
+}
+
+.mobile-bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--bg-header);
+  border-top: 1.5px solid var(--border-subtle);
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  flex-shrink: 0;
+  z-index: 40;
+}
+
+.desktop-only {
+  display: none !important;
+}
+
+@media (min-width: 1024px) {
+  .cmd-left-rail {
+    display: flex;
+    flex-direction: column;
+    width: 280px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-right: 1.5px solid var(--border-subtle);
+    overflow: hidden;
+  }
+
+  .cmd-right-panel {
+    display: flex;
+    flex-direction: column;
+    width: 410px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-left: 1.5px solid var(--border-subtle);
+    overflow: hidden;
+  }
+
+  .mobile-only {
+    display: none !important;
+  }
+
+  .desktop-only {
+    display: flex !important;
+  }
+}
+
+/* 3D Stage + Role Control Dock Responsive Split */
+.hsinchu-3d-layout {
+  flex-direction: column;
+}
+
+.hsinchu-3d-layout .stage-pane {
+  flex: 1 1 42%;
+  min-height: 215px;
+  border-bottom: 1.5px solid var(--border-subtle);
+}
+
+.hsinchu-3d-layout .dock-pane {
+  flex: 1 1 58%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (min-width: 1024px) {
+  .hsinchu-3d-layout {
+    flex-direction: row;
+  }
+
+  .hsinchu-3d-layout .stage-pane {
+    flex: 1 1 auto;
+    height: 100%;
+    border-bottom: none;
+  }
+
+  .hsinchu-3d-layout .dock-pane {
+    flex: 0 0 440px;
+    width: 440px;
+    height: 100%;
+    border-left: 1.5px solid var(--border-subtle);
+  }
+}
+
+/* Scrollbar polish */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 999px;
+}
+
+/* Animations */
+@keyframes pulse-marker {
+  0% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.12); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+
+@keyframes soft-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@keyframes slide-up {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.anim-pulse-marker {
+  animation: pulse-marker 1.8s ease-in-out infinite;
+}
+
+.anim-soft-pulse {
+  animation: soft-pulse 1.4s ease-in-out infinite;
+}
+
+.anim-slide-up {
+  animation: slide-up 0.2s ease-out;
 }
