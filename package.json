@@ -4,7 +4,7 @@
   "description": "AllHazards 3D Mass Casualty Incident Command, Triage, Treatment & Transport Simulation",
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "vite",
