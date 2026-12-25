@@ -282,6 +282,7 @@ class StateManager {
         isShortage: false
       },
       dispatchHistory: [], // Logged for causal blame & AAR debrief!
+      fleetTimeline: [], // [{ sec, parkedCars, shortage }] sampled for AAR timeline chart
       keyMistakeInsight: null,
       triagePauseSec: 0,
       activeCrisis: null,
@@ -631,6 +632,20 @@ class StateManager {
 
     this._tickAiTeammates();
     this._recalcCoupledManpower();
+
+    // Sample fleet & shortage timeline every 2 seconds for AAR chart & share card
+    const elapsedNow = Math.max(0, this.state.totalDuration - this.state.timeLeft);
+    if (elapsedNow % 2 === 0) {
+      const waitingUrgent = this.state.patients.some(
+        (p) => !p.transported && !p.assignedVehicleId && p.status === 'red' && p.hp > 0
+      );
+      this.state.fleetTimeline.push({
+        sec: elapsedNow,
+        parkedCars: this.state.manpower.parkedCars,
+        noCarDanger: this.state.manpower.parkedCars === 0 && waitingUrgent,
+        shortage: this.state.manpower.isShortage
+      });
+    }
 
     // Named Causal Blame Check (`noCar` when Red patient is waiting and a car is away carrying only Green!)
     const waitingRed = this.state.patients.find(
@@ -1404,6 +1419,7 @@ class StateManager {
 
     this.state.dispatchHistory.push({
       time: v.departTimestamp,
+      elapsedSec: Math.max(0, this.state.totalDuration - this.state.timeLeft),
       callsign: v.callsign,
       hospital: v.destHospitalShort,
       count: passengerObjs.length,

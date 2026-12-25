@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { gameState } from '../../core/StateManager';
 import { LeaderboardService } from '../../services/leaderboardService';
 import { supabase } from '../../services/supabaseClient';
@@ -16,7 +16,9 @@ import {
   HeartPulse,
   Ambulance,
   Radio,
-  TrendingUp
+  TrendingUp,
+  Download,
+  Share2
 } from 'lucide-react';
 import { HistoryService } from '../../services/historyService';
 
@@ -28,11 +30,481 @@ const ROLE_ICON = {
 };
 
 const COLOR_BADGE = {
-  red: { pro: '紅傷 RED', pub: '紅・馬上救', bg: 'var(--color-red)', fg: '#fff' },
-  yellow: { pro: '黃傷 YEL', pub: '黃・可稍等', bg: 'var(--color-yellow)', fg: '#111' },
-  green: { pro: '綠傷 GRN', pub: '綠・輕傷', bg: 'var(--color-green)', fg: '#fff' },
-  black: { pro: '黑傷 BLK', pub: '黑・無跡象', bg: 'var(--color-black)', fg: '#fff' }
+  red: { pro: '紅傷 RED', pub: '紅・馬上救', bg: 'var(--color-red)', fg: '#fff', hex: '#ef4444' },
+  yellow: { pro: '黃傷 YEL', pub: '黃・可稍等', bg: 'var(--color-yellow)', fg: '#111', hex: '#facc15' },
+  green: { pro: '綠傷 GRN', pub: '綠・輕傷', bg: 'var(--color-green)', fg: '#fff', hex: '#22c55e' },
+  black: { pro: '黑傷 BLK', pub: '黑・無跡象', bg: 'var(--color-black)', fg: '#fff', hex: '#64748b' }
 };
+
+function formatSecClock(sec) {
+  const s = Math.max(0, Math.round(sec || 0));
+  return `${Math.floor(s / 60)
+    .toString()
+    .padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
+}
+
+function parseClockToSec(clockStr, fallbackSec = 0) {
+  if (typeof clockStr !== 'string' || !clockStr.includes(':')) return fallbackSec;
+  const [m, s] = clockStr.split(':').map((n) => parseInt(n, 10));
+  if (Number.isNaN(m) || Number.isNaN(s)) return fallbackSec;
+  return m * 60 + s;
+}
+
+function pickPrimaryDispatchColor(colors = []) {
+  if (colors.includes('red')) return '#ef4444';
+  if (colors.includes('yellow')) return '#facc15';
+  if (colors.includes('green')) return '#22c55e';
+  return '#94a3b8';
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+/**
+ * Renders an original 1200x900 AllHazards 4-in-1 Tactical Command & 5-Axis Share Card onto an HTML5 Canvas
+ */
+function renderTacticalShareCardCanvas({
+  state,
+  evalData,
+  roleName,
+  callsign,
+  accuracy,
+  evacuatedCount,
+  firstRedStr,
+  timelineSeries,
+  dispatchPoints,
+  totalDuration
+}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 900;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const fontSans = '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif';
+  const fontMono = '"JetBrains Mono", "SF Mono", Menlo, monospace';
+
+  // Background gradient + subtle tactical grid
+  const bgGrad = ctx.createLinearGradient(0, 0, 1200, 900);
+  bgGrad.addColorStop(0, '#06101e');
+  bgGrad.addColorStop(0.55, '#0b192c');
+  bgGrad.addColorStop(1, '#071220');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 1200, 900);
+
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx <= 1200; gx += 40) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, 900);
+    ctx.stroke();
+  }
+  for (let gy = 0; gy <= 900; gy += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(1200, gy);
+    ctx.stroke();
+  }
+
+  // Top glow accent bar
+  const topBar = ctx.createLinearGradient(0, 0, 1200, 0);
+  topBar.addColorStop(0, '#ef4444');
+  topBar.addColorStop(0.33, '#facc15');
+  topBar.addColorStop(0.66, '#22c55e');
+  topBar.addColorStop(1, '#38bdf8');
+  ctx.fillStyle = topBar;
+  ctx.fillRect(0, 0, 1200, 7);
+
+  // Header Section
+  const scenarioTitle = state.currentScenario?.title || '大新竹重大傷亡全災害演練';
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = `800 16px ${fontMono}`;
+  ctx.fillText('ALL-HAZARDS 3D MCI COMMAND  |  指揮・檢傷・處置・後送 四位一體戰術復盤卡', 44, 46);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `900 34px ${fontSans}`;
+  ctx.fillText(scenarioTitle, 44, 90);
+
+  // Role & Callsign Pills
+  roundRectPath(ctx, 44, 108, 200, 34, 17);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = `800 15px ${fontSans}`;
+  ctx.fillText(`執勤角色：${roleName}`, 60, 130);
+
+  roundRectPath(ctx, 256, 108, 220, 34, 17);
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
+  ctx.stroke();
+  ctx.fillStyle = '#86efac';
+  ctx.fillText(`學員代號：${callsign}`, 272, 130);
+
+  roundRectPath(ctx, 488, 108, 250, 34, 17);
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+  ctx.fill();
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `700 14px ${fontMono}`;
+  ctx.fillText(`SEED: ${(state.seedString || 'HSINCHU').slice(0, 16)}`, 504, 130);
+
+  // Grade & Mastery Seal (Top Right)
+  const gradeColors = {
+    S: { fg: '#fde047', glow: 'rgba(250, 204, 21, 0.25)', border: '#facc15' },
+    A: { fg: '#4ade80', glow: 'rgba(34, 197, 94, 0.22)', border: '#22c55e' },
+    B: { fg: '#38bdf8', glow: 'rgba(56, 189, 248, 0.22)', border: '#38bdf8' },
+    C: { fg: '#f87171', glow: 'rgba(239, 68, 68, 0.22)', border: '#ef4444' }
+  };
+  const gTheme = gradeColors[evalData.grade] || gradeColors.B;
+
+  roundRectPath(ctx, 830, 30, 326, 116, 18);
+  ctx.fillStyle = gTheme.glow;
+  ctx.fill();
+  ctx.strokeStyle = gTheme.border;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = gTheme.fg;
+  ctx.font = `900 68px ${fontMono}`;
+  ctx.fillText(evalData.grade, 854, 112);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `800 14px ${fontSans}`;
+  ctx.fillText('綜合應變指數 MASTERY', 926, 62);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `900 34px ${fontMono}`;
+  ctx.fillText(`${evalData.mastery} / 100`, 926, 98);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `700 14px ${fontMono}`;
+  ctx.fillText(`SCORE ${(state.score || 0).toLocaleString()} PTS`, 926, 124);
+
+  // Left Panel: 5-Axis AllHazards Competency Pentagon Radar
+  roundRectPath(ctx, 44, 166, 480, 520, 18);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = `900 20px ${fontSans}`;
+  ctx.fillText('🛡️ 全災害五維指揮戰力雷達', 68, 204);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 13px ${fontSans}`;
+  ctx.fillText('涵蓋 START/10s TST 檢傷、LSI 救命處置、車走人走耦合與分流後送', 68, 228);
+
+  const dims = evalData.dimensions || {
+    triage: 75,
+    treatment: 75,
+    evacuation: 75,
+    resource: 75,
+    survival: 75
+  };
+  const axes = [
+    { key: 'triage', label: '檢傷精準', val: dims.triage },
+    { key: 'treatment', label: '救命處置', val: dims.treatment },
+    { key: 'evacuation', label: '黃金後送', val: dims.evacuation },
+    { key: 'resource', label: '車院控管', val: dims.resource },
+    { key: 'survival', label: '零死守護', val: dims.survival }
+  ];
+
+  const cx = 284;
+  const cy = 435;
+  const maxR = 142;
+
+  // Radar concentric pentagons
+  [0.25, 0.5, 0.75, 1.0].forEach((lvl) => {
+    ctx.beginPath();
+    axes.forEach((_, i) => {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+      const px = cx + Math.cos(ang) * maxR * lvl;
+      const py = cy + Math.sin(ang) * maxR * lvl;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = lvl === 1 ? 'rgba(148, 163, 184, 0.36)' : 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // Axis spokes
+  axes.forEach((_, i) => {
+    const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(ang) * maxR, cy + Math.sin(ang) * maxR);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.stroke();
+  });
+
+  // Filled player radar polygon
+  ctx.beginPath();
+  axes.forEach((ax, i) => {
+    const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+    const r = maxR * (Math.max(8, ax.val) / 100);
+    const px = cx + Math.cos(ang) * r;
+    const py = cy + Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.26)';
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Radar vertices + labels
+  axes.forEach((ax, i) => {
+    const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+    const r = maxR * (Math.max(8, ax.val) / 100);
+    const px = cx + Math.cos(ang) * r;
+    const py = cy + Math.sin(ang) * r;
+
+    ctx.beginPath();
+    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const lx = cx + Math.cos(ang) * (maxR + 42);
+    const ly = cy + Math.sin(ang) * (maxR + 36);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `800 15px ${fontSans}`;
+    ctx.fillText(ax.label, lx, ly - 4);
+    ctx.fillStyle = ax.val >= 80 ? '#4ade80' : ax.val >= 65 ? '#38bdf8' : '#f87171';
+    ctx.font = `900 17px ${fontMono}`;
+    ctx.fillText(`${ax.val}`, lx, ly + 17);
+  });
+  ctx.textAlign = 'left';
+
+  // Right Panel: KPIs + Fleet & Multi-Color Dispatch Timeline
+  roundRectPath(ctx, 546, 166, 610, 520, 18);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = `900 20px ${fontSans}`;
+  ctx.fillText('🚑 大新竹救護車力耦合 ＆ 分流派遣時間軸', 570, 204);
+
+  // 4 KPI Mini Cards
+  const kpis = [
+    { label: '成功後送', val: `${evacuatedCount} 人`, color: '#4ade80' },
+    { label: '檢傷正確率', val: `${accuracy}%`, color: accuracy >= 80 ? '#4ade80' : '#f87171' },
+    { label: '首名紅傷送出', val: firstRedStr, color: '#38bdf8' },
+    {
+      label: '可避免死亡',
+      val: `${state.metrics?.avoidableDeaths || 0} 人`,
+      color: (state.metrics?.avoidableDeaths || 0) === 0 ? '#4ade80' : '#ef4444'
+    }
+  ];
+  kpis.forEach((k, idx) => {
+    const kx = 570 + idx * 143;
+    const ky = 222;
+    roundRectPath(ctx, kx, ky, 133, 74, 12);
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 13px ${fontSans}`;
+    ctx.fillText(k.label, kx + 14, ky + 25);
+
+    ctx.fillStyle = k.color;
+    ctx.font = `900 24px ${fontMono}`;
+    ctx.fillText(k.val, kx + 14, ky + 57);
+  });
+
+  // Fleet Step-Area Chart Box
+  const chartX = 594;
+  const chartY = 334;
+  const chartW = 534;
+  const chartH = 210;
+  const maxDur = Math.max(60, totalDuration || 180);
+  const maxCars = Math.max(4, ...timelineSeries.map((pt) => pt.parkedCars), 5);
+
+  roundRectPath(ctx, chartX - 24, chartY - 18, chartW + 38, chartH + 114, 14);
+  ctx.fillStyle = 'rgba(7, 15, 29, 0.85)';
+  ctx.fill();
+
+  // Danger / Shortage vertical bands
+  for (let i = 0; i < timelineSeries.length - 1; i++) {
+    const cur = timelineSeries[i];
+    const nxt = timelineSeries[i + 1];
+    if (!cur.noCarDanger && !cur.shortage) continue;
+    const x1 = chartX + (cur.sec / maxDur) * chartW;
+    const x2 = chartX + (nxt.sec / maxDur) * chartW;
+    ctx.fillStyle = cur.noCarDanger ? 'rgba(239, 68, 68, 0.24)' : 'rgba(250, 204, 21, 0.12)';
+    ctx.fillRect(x1, chartY, Math.max(2, x2 - x1), chartH);
+  }
+
+  // Horizontal grid lines for car counts
+  for (let c = 0; c <= maxCars; c++) {
+    const gy = chartY + chartH - (c / maxCars) * chartH;
+    ctx.beginPath();
+    ctx.moveTo(chartX, gy);
+    ctx.lineTo(chartX + chartW, gy);
+    ctx.strokeStyle = c === 0 ? 'rgba(239, 68, 68, 0.45)' : 'rgba(148, 163, 184, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    if (c % 2 === 0 || c === maxCars) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = `700 12px ${fontMono}`;
+      ctx.fillText(`${c}車`, chartX - 22, gy + 4);
+    }
+  }
+
+  // Step-area path of parked ambulances
+  if (timelineSeries.length > 0) {
+    ctx.beginPath();
+    timelineSeries.forEach((pt, idx) => {
+      const px = chartX + (Math.min(maxDur, pt.sec) / maxDur) * chartW;
+      const py = chartY + chartH - (pt.parkedCars / maxCars) * chartH;
+      if (idx === 0) {
+        ctx.moveTo(px, chartY + chartH);
+        ctx.lineTo(px, py);
+      } else {
+        const prevPy = chartY + chartH - (timelineSeries[idx - 1].parkedCars / maxCars) * chartH;
+        ctx.lineTo(px, prevPy);
+        ctx.lineTo(px, py);
+      }
+    });
+    const lastPt = timelineSeries[timelineSeries.length - 1];
+    const lastX = chartX + (Math.min(maxDur, lastPt.sec) / maxDur) * chartW;
+    ctx.lineTo(lastX, chartY + chartH);
+    ctx.closePath();
+    const areaGrad = ctx.createLinearGradient(0, chartY, 0, chartY + chartH);
+    areaGrad.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
+    areaGrad.addColorStop(1, 'rgba(56, 189, 248, 0.04)');
+    ctx.fillStyle = areaGrad;
+    ctx.fill();
+
+    // Stroke step line
+    ctx.beginPath();
+    timelineSeries.forEach((pt, idx) => {
+      const px = chartX + (Math.min(maxDur, pt.sec) / maxDur) * chartW;
+      const py = chartY + chartH - (pt.parkedCars / maxCars) * chartH;
+      if (idx === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        const prevPy = chartY + chartH - (timelineSeries[idx - 1].parkedCars / maxCars) * chartH;
+        ctx.lineTo(px, prevPy);
+        ctx.lineTo(px, py);
+      }
+    });
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+
+  // Dispatch dots track below step chart
+  const trackY = chartY + chartH + 42;
+  ctx.beginPath();
+  ctx.moveTo(chartX, trackY);
+  ctx.lineTo(chartX + chartW, trackY);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  dispatchPoints.forEach((dp, idx) => {
+    const dx = chartX + (Math.min(maxDur, dp.sec) / maxDur) * chartW;
+    const jitterY = idx % 2 === 0 ? trackY - 6 : trackY + 6;
+    const dotColor = pickPrimaryDispatchColor(dp.colors);
+
+    ctx.beginPath();
+    ctx.arc(dx, jitterY, dp.count > 1 ? 10 : 7.5, 0, Math.PI * 2);
+    ctx.fillStyle = dotColor;
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    if (dp.count > 1) {
+      ctx.fillStyle = dotColor === '#facc15' ? '#0f172a' : '#ffffff';
+      ctx.font = `900 11px ${fontMono}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`${dp.count}`, dx, jitterY + 4);
+      ctx.textAlign = 'left';
+    }
+  });
+
+  // Time labels + Legend
+  [0, Math.round(maxDur / 2), maxDur].forEach((tSec) => {
+    const tx = chartX + (tSec / maxDur) * chartW;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 12px ${fontMono}`;
+    ctx.textAlign = tSec === 0 ? 'left' : tSec === maxDur ? 'right' : 'center';
+    ctx.fillText(formatSecClock(tSec), tx, trackY + 34);
+  });
+  ctx.textAlign = 'left';
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `700 12px ${fontSans}`;
+  ctx.fillText('藍線：現場待命救護車數  |  紅底：無車缺口  |  圓點：紅/黃/綠傷發車（數字為共乘人數）', chartX - 8, chartY - 2);
+
+  // Bottom Tactical Diagnosis Strip
+  const hasMistake = Boolean(state.keyMistakeInsight);
+  roundRectPath(ctx, 44, 708, 1112, 112, 16);
+  ctx.fillStyle = hasMistake ? 'rgba(127, 29, 29, 0.34)' : 'rgba(20, 83, 45, 0.34)';
+  ctx.fill();
+  ctx.strokeStyle = hasMistake ? 'rgba(248, 113, 113, 0.55)' : 'rgba(74, 222, 128, 0.55)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.fillStyle = hasMistake ? '#fca5a5' : '#86efac';
+  ctx.font = `900 18px ${fontSans}`;
+  ctx.fillText(
+    hasMistake ? '⚠️ 關鍵戰術因果診斷（車走人也走 ＆ 優先序復盤）' : '✅ 戰術診斷：現場車力、救護人力與紅傷優先後送維持高水準平衡！',
+    68,
+    742
+  );
+
+  const diagText =
+    state.keyMistakeInsight ||
+    `本局完成 ${evacuatedCount} 名傷患分流後送，檢傷正確率 ${accuracy}%，LSI 救命處置 ${state.metrics?.lsiPerformed || 0} 次，跨轄區與責任醫院能量調度穩健。`;
+  ctx.fillStyle = '#f1f5f9';
+  ctx.font = `700 16px ${fontSans}`;
+  const clippedDiag = diagText.length > 64 ? `${diagText.slice(0, 64)}...` : diagText;
+  ctx.fillText(clippedDiag, 68, 776);
+  if (diagText.length > 64) {
+    ctx.fillText(diagText.slice(64, 128), 68, 802);
+  }
+
+  // Footer Branding
+  ctx.fillStyle = '#64748b';
+  ctx.font = `700 14px ${fontMono}`;
+  ctx.fillText('AllHazards 大新竹 3D 大量傷病患全災害應變模擬系統 v2.1', 44, 864);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText('https://all-hazards-game-project.vercel.app', 1156, 864);
+  ctx.textAlign = 'left';
+
+  return canvas;
+}
 
 export default function AfterActionReportUI({ gameStateData }) {
   const { skin, isPro, copy } = useSkin();
@@ -47,6 +519,8 @@ export default function AfterActionReportUI({ gameStateData }) {
     playerRole = 'TRIAGE',
     keyMistakeInsight = null,
     dispatchHistory = [],
+    fleetTimeline = [],
+    totalDuration = 180,
     lastSavedRecord = null
   } = state;
 
@@ -56,6 +530,7 @@ export default function AfterActionReportUI({ gameStateData }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState(null);
+  const [exportToast, setExportToast] = useState('');
 
   const triagedPatients = patients.filter((p) => p.status !== 'unknown');
   const correctlyTriaged = triagedPatients.filter((p) => p.status === p.trueTriageStatus).length;
@@ -66,14 +541,51 @@ export default function AfterActionReportUI({ gameStateData }) {
 
   const firstRedStr =
     metrics.firstRedTransportSec !== null && metrics.firstRedTransportSec !== undefined
-      ? `${Math.floor(metrics.firstRedTransportSec / 60)
-          .toString()
-          .padStart(2, '0')}:${(metrics.firstRedTransportSec % 60).toString().padStart(2, '0')}`
+      ? formatSecClock(metrics.firstRedTransportSec)
       : '--:--';
 
   const stars = score >= 1500 && (metrics.avoidableDeaths || 0) === 0 ? 3 : score >= 700 ? 2 : 1;
   const rank = getCareerRank(careerXp, isPro);
   const currentRoleCopy = copy.roles[playerRole] || copy.roles.TRIAGE;
+
+  const evalData = useMemo(() => {
+    if (lastSavedRecord && lastSavedRecord.dimensions) return lastSavedRecord;
+    return HistoryService.evaluateMatchDimensions(state);
+  }, [lastSavedRecord, state]);
+
+  // Normalize fleet timeline & dispatch markers for SVG & Canvas rendering
+  const timelineSeries = useMemo(() => {
+    if (Array.isArray(fleetTimeline) && fleetTimeline.length >= 2) {
+      return fleetTimeline;
+    }
+    // Reconstruct fallback step timeline from dispatchHistory if needed
+    const pts = [{ sec: 0, parkedCars: 3, noCarDanger: false, shortage: false }];
+    dispatchHistory.forEach((d, idx) => {
+      const sec = d.elapsedSec ?? parseClockToSec(d.time, (idx + 1) * 18);
+      pts.push({
+        sec,
+        parkedCars: d.carsLeft ?? 1,
+        noCarDanger: (d.carsLeft ?? 1) === 0,
+        shortage: (d.emtsLeft ?? 2) < 3
+      });
+    });
+    pts.push({
+      sec: Math.max(60, totalDuration),
+      parkedCars: state.manpower?.parkedCars ?? 2,
+      noCarDanger: false,
+      shortage: false
+    });
+    return pts;
+  }, [fleetTimeline, dispatchHistory, totalDuration, state.manpower]);
+
+  const dispatchPoints = useMemo(
+    () =>
+      dispatchHistory.map((d, idx) => ({
+        ...d,
+        sec: d.elapsedSec ?? parseClockToSec(d.time, (idx + 1) * 16)
+      })),
+    [dispatchHistory]
+  );
 
   useEffect(() => {
     fetchLeaderboard();
@@ -101,6 +613,54 @@ export default function AfterActionReportUI({ gameStateData }) {
     } catch {
       // ignore offline
     }
+  };
+
+  const handleExportShareCard = async (tryNativeShare = false) => {
+    const callsign = (nickname || state.playerCallsign || '救護學員A').trim();
+    const canvas = renderTacticalShareCardCanvas({
+      state,
+      evalData,
+      roleName: currentRoleCopy.name,
+      callsign,
+      accuracy,
+      evacuatedCount,
+      firstRedStr,
+      timelineSeries,
+      dispatchPoints,
+      totalDuration
+    });
+    if (!canvas) return;
+
+    const fileName = `AllHazards_五維戰報_${callsign}_${evalData.grade}級.png`;
+    canvas.toBlob(async (blob) => {
+      if (!blob) return;
+      if (tryNativeShare && navigator.canShare) {
+        try {
+          const file = new File([blob], fileName, { type: 'image/png' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              title: `AllHazards 全災害五維指揮戰報 — ${evalData.grade} 級 (${evalData.mastery}/100)`,
+              text: `我在《AllHazards 大新竹 3D 大量傷病患應變模擬》擔任【${currentRoleCopy.name}】獲得 ${evalData.grade} 級（${evalData.mastery}/100）！`,
+              files: [file]
+            });
+            setExportToast('✓ 已開啟系統分享選單！');
+            return;
+          }
+        } catch {
+          // Fall back to direct PNG download if user cancels or share unavailable
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setExportToast(`✓ 已匯出高清戰報圖卡：${fileName}`);
+    }, 'image/png');
   };
 
   const handleSubmitScore = async (e) => {
@@ -132,6 +692,57 @@ export default function AfterActionReportUI({ gameStateData }) {
     });
     gameState.initResponsePhase();
   };
+
+  // Build SVG Step-Area coordinates for inline Fleet & Dispatch Timeline
+  const svgChart = useMemo(() => {
+    const W = 560;
+    const H = 112;
+    const padL = 30;
+    const padR = 14;
+    const padT = 12;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - 18;
+    const maxDur = Math.max(60, totalDuration || 180);
+    const maxCars = Math.max(4, ...timelineSeries.map((pt) => pt.parkedCars), 5);
+
+    const xOf = (sec) => padL + (Math.min(maxDur, Math.max(0, sec)) / maxDur) * plotW;
+    const yOf = (cars) => padT + plotH - (Math.min(maxCars, Math.max(0, cars)) / maxCars) * plotH;
+
+    let lineD = '';
+    let areaD = '';
+    timelineSeries.forEach((pt, idx) => {
+      const px = xOf(pt.sec);
+      const py = yOf(pt.parkedCars);
+      if (idx === 0) {
+        lineD += `M ${px.toFixed(1)} ${py.toFixed(1)}`;
+        areaD += `M ${px.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${px.toFixed(1)} ${py.toFixed(1)}`;
+      } else {
+        const prevPy = yOf(timelineSeries[idx - 1].parkedCars);
+        lineD += ` L ${px.toFixed(1)} ${prevPy.toFixed(1)} L ${px.toFixed(1)} ${py.toFixed(1)}`;
+        areaD += ` L ${px.toFixed(1)} ${prevPy.toFixed(1)} L ${px.toFixed(1)} ${py.toFixed(1)}`;
+      }
+    });
+    if (timelineSeries.length > 0) {
+      const lastX = xOf(timelineSeries[timelineSeries.length - 1].sec);
+      areaD += ` L ${lastX.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+    }
+
+    const bands = [];
+    for (let i = 0; i < timelineSeries.length - 1; i++) {
+      const cur = timelineSeries[i];
+      const nxt = timelineSeries[i + 1];
+      if (!cur.noCarDanger && !cur.shortage) continue;
+      const bx = xOf(cur.sec);
+      const bw = Math.max(2, xOf(nxt.sec) - bx);
+      bands.push({
+        x: bx,
+        w: bw,
+        danger: cur.noCarDanger
+      });
+    }
+
+    return { W, H, padL, padT, plotW, plotH, maxDur, maxCars, xOf, yOf, lineD, areaD, bands };
+  }, [timelineSeries, totalDuration]);
 
   return (
     <div
@@ -177,12 +788,52 @@ export default function AfterActionReportUI({ gameStateData }) {
             <div className="ah-num" style={{ fontSize: '2.2rem', fontWeight: 900, color: 'var(--accent)', lineHeight: 1.15 }}>
               {score.toLocaleString()}
             </div>
-            {lastSavedRecord && (
-              <div style={{ marginTop: '4px', fontSize: '0.8rem', fontWeight: 900, color: 'var(--color-green)' }}>
-                本局綜合應變指數：{lastSavedRecord.mastery} / 100（{lastSavedRecord.grade} 級）— 已存入【{lastSavedRecord.player}】演練履歷
-              </div>
-            )}
+            <div style={{ marginTop: '4px', fontSize: '0.8rem', fontWeight: 900, color: 'var(--color-green)' }}>
+              本局綜合應變指數：{evalData.mastery} / 100（{evalData.grade} 級）
+              {lastSavedRecord ? ` — 已存入【${lastSavedRecord.player}】演練履歷` : ''}
+            </div>
           </div>
+
+          {/* 1-Click Shareable AllHazards 5-Axis Tactical Card Export */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.45rem' }}>
+            <button
+              type="button"
+              onClick={() => handleExportShareCard(false)}
+              className="ah-btn"
+              style={{
+                minHeight: '46px',
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+                fontSize: '0.84rem',
+                fontWeight: 900
+              }}
+            >
+              <Download size={16} />
+              <span>📸 匯出「全災害五維指揮戰報圖卡」PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportShareCard(true)}
+              className="ah-btn"
+              title="手機一鍵分享戰報圖卡"
+              style={{
+                minHeight: '46px',
+                padding: '0 0.85rem',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-main)',
+                border: '1.5px solid var(--border-main)',
+                fontSize: '0.8rem',
+                fontWeight: 800
+              }}
+            >
+              <Share2 size={16} />
+              <span>分享</span>
+            </button>
+          </div>
+
+          {exportToast && (
+            <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--color-green)' }}>{exportToast}</div>
+          )}
 
           <button
             type="button"
@@ -190,11 +841,11 @@ export default function AfterActionReportUI({ gameStateData }) {
             className="ah-btn"
             style={{
               width: '100%',
-              minHeight: '44px',
+              minHeight: '42px',
               backgroundColor: 'var(--accent-soft)',
               color: 'var(--accent)',
               border: '1.5px solid var(--border-main)',
-              fontSize: '0.84rem'
+              fontSize: '0.82rem'
             }}
           >
             <TrendingUp size={16} />
@@ -256,57 +907,197 @@ export default function AfterActionReportUI({ gameStateData }) {
           </div>
         </div>
 
-        {/* Key Causal Mistake Headline (MCI-Game Style Whiteboard Insight) & Hsinchu Dispatch Log */}
-        {(keyMistakeInsight || dispatchHistory.length > 0) && (
-          <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+        {/* Combined Fleet-Availability Step Chart & Multi-Color Dispatch Timeline Whiteboard */}
+        <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
             <h2 style={{ fontSize: '0.92rem', fontWeight: 900, color: 'var(--accent)' }}>
-              📋 大新竹救護調度時間軸檢討白板
+              📋 大新竹救護車力耦合 ＆ 分流時間軸復盤白板
             </h2>
+            <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 700 }}>
+              藍線：現場待命車數 ｜ 紅區段：無車缺口 ｜ 圓點：四色發車
+            </span>
+          </div>
 
-            {keyMistakeInsight && (
-              <div
-                style={{
-                  padding: '0.75rem',
-                  borderRadius: 'var(--radius-btn)',
-                  backgroundColor: 'rgba(239, 68, 68, 0.14)',
-                  borderLeft: '4px solid var(--color-red)',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  lineHeight: 1.5
-                }}
-              >
-                ⚠️ 關鍵因果失誤：{keyMistakeInsight}
-              </div>
-            )}
+          {keyMistakeInsight ? (
+            <div
+              style={{
+                padding: '0.75rem',
+                borderRadius: 'var(--radius-btn)',
+                backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                borderLeft: '4px solid var(--color-red)',
+                fontSize: '0.8rem',
+                fontWeight: 700,
+                lineHeight: 1.5
+              }}
+            >
+              ⚠️ 關鍵因果失誤：{keyMistakeInsight}
+            </div>
+          ) : (
+            <div
+              style={{
+                padding: '0.65rem 0.75rem',
+                borderRadius: 'var(--radius-btn)',
+                backgroundColor: 'rgba(34, 197, 94, 0.11)',
+                borderLeft: '4px solid var(--color-green)',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                color: 'var(--color-green)'
+              }}
+            >
+              ✓ 車力與現場救護人力維持穩健，未發生「輕傷占光最後一台救護車導致紅傷無車可派」之斷層。
+            </div>
+          )}
 
-            {dispatchHistory.length > 0 && (
-              <div style={{ maxHeight: '160px', overflowY: 'auto', borderRadius: 'var(--radius-btn)', border: '1px solid var(--border-subtle)' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-dim)', textAlign: 'left' }}>
-                      <th style={{ padding: '0.4rem 0.55rem' }}>時間</th>
-                      <th style={{ padding: '0.4rem 0.55rem' }}>出勤車號</th>
-                      <th style={{ padding: '0.4rem 0.55rem' }}>後送醫院</th>
-                      <th style={{ padding: '0.4rem 0.55rem', textAlign: 'right' }}>派出後現場車/人</th>
+          {/* SVG Fleet Step-Area + Dispatch Dots Timeline */}
+          <div
+            style={{
+              padding: '0.55rem 0.45rem 0.35rem',
+              borderRadius: 'var(--radius-btn)',
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle)'
+            }}
+          >
+            <svg viewBox={`0 0 ${svgChart.W} ${svgChart.H + 34}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+              <defs>
+                <linearGradient id="ahFleetFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.35" />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.03" />
+                </linearGradient>
+              </defs>
+
+              {/* Shortage / No-Car Danger Bands */}
+              {svgChart.bands.map((b, idx) => (
+                <rect
+                  key={idx}
+                  x={b.x}
+                  y={svgChart.padT}
+                  width={b.w}
+                  height={svgChart.plotH}
+                  fill={b.danger ? 'rgba(239, 68, 68, 0.25)' : 'rgba(250, 204, 21, 0.12)'}
+                />
+              ))}
+
+              {/* Horizontal Reference Lines */}
+              {[0, Math.ceil(svgChart.maxCars / 2), svgChart.maxCars].map((c) => {
+                const gy = svgChart.yOf(c);
+                return (
+                  <g key={c}>
+                    <line
+                      x1={svgChart.padL}
+                      y1={gy}
+                      x2={svgChart.padL + svgChart.plotW}
+                      y2={gy}
+                      stroke={c === 0 ? 'rgba(239,68,68,0.45)' : 'rgba(148,163,184,0.18)'}
+                      strokeDasharray={c === 0 ? 'none' : '3 3'}
+                    />
+                    <text x={4} y={gy + 4} fontSize="10" fontWeight="700" fill="var(--text-dim)">
+                      {c}車
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Fleet Step Area & Line */}
+              {svgChart.areaD && <path d={svgChart.areaD} fill="url(#ahFleetFill)" />}
+              {svgChart.lineD && <path d={svgChart.lineD} fill="none" stroke="#38bdf8" strokeWidth="2.2" />}
+
+              {/* Dispatch Timeline Axis */}
+              <line
+                x1={svgChart.padL}
+                y1={svgChart.H + 8}
+                x2={svgChart.padL + svgChart.plotW}
+                y2={svgChart.H + 8}
+                stroke="rgba(148,163,184,0.35)"
+                strokeWidth="1.5"
+              />
+
+              {dispatchPoints.map((dp, idx) => {
+                const cx = svgChart.xOf(dp.sec);
+                const cy = svgChart.H + 8 + (idx % 2 === 0 ? -3 : 3);
+                const dotColor = pickPrimaryDispatchColor(dp.colors);
+                return (
+                  <g key={idx}>
+                    <title>{`${dp.time} ${dp.callsign} → ${dp.hospital} (${dp.count}人)`}</title>
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={dp.count > 1 ? 7.5 : 5.8}
+                      fill={dotColor}
+                      stroke="#0f172a"
+                      strokeWidth="1.6"
+                    />
+                    {dp.count > 1 && (
+                      <text
+                        x={cx}
+                        y={cy + 3.5}
+                        textAnchor="middle"
+                        fontSize="9"
+                        fontWeight="900"
+                        fill={dotColor === '#facc15' ? '#0f172a' : '#ffffff'}
+                      >
+                        {dp.count}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* Time Labels */}
+              {[0, Math.round(svgChart.maxDur / 2), svgChart.maxDur].map((tSec) => (
+                <text
+                  key={tSec}
+                  x={svgChart.xOf(tSec)}
+                  y={svgChart.H + 29}
+                  textAnchor={tSec === 0 ? 'start' : tSec === svgChart.maxDur ? 'end' : 'middle'}
+                  fontSize="10"
+                  fontWeight="700"
+                  fill="var(--text-dim)"
+                >
+                  {formatSecClock(tSec)}
+                </text>
+              ))}
+            </svg>
+          </div>
+
+          {dispatchHistory.length > 0 && (
+            <div style={{ maxHeight: '160px', overflowY: 'auto', borderRadius: 'var(--radius-btn)', border: '1px solid var(--border-subtle)' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
+                <thead>
+                  <tr style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-dim)', textAlign: 'left' }}>
+                    <th style={{ padding: '0.4rem 0.55rem' }}>時間</th>
+                    <th style={{ padding: '0.4rem 0.55rem' }}>出勤車號</th>
+                    <th style={{ padding: '0.4rem 0.55rem' }}>後送醫院</th>
+                    <th style={{ padding: '0.4rem 0.55rem', textAlign: 'right' }}>派出後現場車/人</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dispatchHistory.map((d, idx) => (
+                    <tr key={idx} style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                      <td className="ah-num" style={{ padding: '0.38rem 0.55rem' }}>{d.time}</td>
+                      <td style={{ padding: '0.38rem 0.55rem', fontWeight: 800 }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            width: '8px',
+                            height: '8px',
+                            borderRadius: '50%',
+                            backgroundColor: pickPrimaryDispatchColor(d.colors),
+                            marginRight: '6px'
+                          }}
+                        />
+                        {d.callsign} ({d.count}人)
+                      </td>
+                      <td style={{ padding: '0.38rem 0.55rem' }}>{d.hospital}</td>
+                      <td className="ah-num" style={{ padding: '0.38rem 0.55rem', textAlign: 'right' }}>
+                        剩 {d.carsLeft} 車 / {d.emtsLeft} 人
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {dispatchHistory.map((d, idx) => (
-                      <tr key={idx} style={{ borderTop: '1px solid var(--border-subtle)' }}>
-                        <td className="ah-num" style={{ padding: '0.38rem 0.55rem' }}>{d.time}</td>
-                        <td style={{ padding: '0.38rem 0.55rem', fontWeight: 800 }}>{d.callsign} ({d.count}人)</td>
-                        <td style={{ padding: '0.38rem 0.55rem' }}>{d.hospital}</td>
-                        <td className="ah-num" style={{ padding: '0.38rem 0.55rem', textAlign: 'right' }}>
-                          剩 {d.carsLeft} 車 / {d.emtsLeft} 人
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
 
         {/* 4x Replay Hook: Switch Role on the Exact Same Incident! */}
         <section className="ah-card" style={{ padding: '0.95rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
