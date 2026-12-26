@@ -629,7 +629,7 @@ function buildBlenderTriagePad(kit, cfg, isClay, pbr) {
   return group;
 }
 
-function buildBlenderUrbanBackdrop(scene, kit, isClay) {
+function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambientActors = []) {
   const buildings = [
     { x: -15.6, z: -17.8, sign: ['竹科生活館', '醫療器材・藥局', '#0e7490', '#ffffff', '#67e8f9'], vSign: ['竹科藥局', '#0e7490'], scaleY: 0.96 },
     { x: -5.2, z: -18.0, sign: ['新竹城隍米粉', '貢丸湯・小吃', '#991b1b', '#ffffff', '#fde047'], vSign: ['城隍米粉', '#991b1b'], scaleY: 1.08 },
@@ -681,7 +681,7 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
     scene.add(t);
   });
 
-  // Blender White Pop-Up Triage Station Tent ("檢傷站")
+  // Blender White Pop-Up Triage Station Tent ("檢傷站") + HCFD Triage Officer EMT
   const tent = new THREE.Group();
   tent.position.set(9.0, 0, -6.4);
   tent.add(cloneModel(kit.triage_tent));
@@ -693,18 +693,48 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
   );
   valance.position.set(0, 2.24, 1.92);
   tent.add(valance);
+  if (!isClay && kit.emt_rigged) {
+    const officer = createRiggedActor(kit.emt_rigged, kit._anims?.emt_rigged || [], 'Idle');
+    officer.model.position.set(-0.35, 0.02, 0.45);
+    officer.model.rotation.y = -0.35;
+    tent.add(officer.model);
+    ambientActors.push(officer);
+  }
   scene.add(tent);
 
-  // Blender ICP Mobile Command Van (前進指揮車)
+  // Blender ICP Fire Command SUV (新竹市消防局 前進指揮車 + 雙紅爆閃燈!)
   const icp = new THREE.Group();
   icp.position.set(-12.6, 0, -2.0);
   icp.rotation.y = 0.22;
-  icp.add(cloneModel(kit.icp_van));
-  icp.add(createContactShadow(2.9, 5.2, 0.65));
-  const icpSign = makeSignboardTexture('前進指揮所 ICP', '新竹市消防局', '#0f172a', '#38bdf8', '#38bdf8', !isClay);
-  const icpBoard = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.72, 0.1), new THREE.MeshBasicMaterial({ map: icpSign }));
-  icpBoard.position.set(0, 2.58, 0.25);
+  const icpModel = cloneModel(kit.icp_van);
+  const icpLeftMats = [];
+  const icpRightMats = [];
+  icpModel.traverse((child) => {
+    if (!child.isMesh) return;
+    if (child.name === 'Siren_Red' || child.name === 'ICP_MastBeacon') {
+      child.material = child.material.clone();
+      icpLeftMats.push(child.material);
+    } else if (child.name === 'Siren_Blue') {
+      child.material = child.material.clone();
+      icpRightMats.push(child.material);
+    }
+  });
+  if (icpLeftMats.length || icpRightMats.length) {
+    sceneStrobes.push({ leftMats: icpLeftMats, rightMats: icpRightMats, speed: 6.2, phase: 0.4 });
+  }
+  icp.add(icpModel);
+  icp.add(createContactShadow(2.8, 5.4, 0.68));
+  const icpSign = makeSignboardTexture('前進指揮所 ICP', '新竹市消防局', '#0f172a', '#f8fafc', '#ef4444', !isClay);
+  const icpBoard = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.72, 0.1), new THREE.MeshBasicMaterial({ map: icpSign }));
+  icpBoard.position.set(0, 2.48, 0.25);
   icp.add(icpBoard);
+  if (!isClay && kit.emt_rigged) {
+    const cmdOfficer = createRiggedActor(kit.emt_rigged, kit._anims?.emt_rigged || [], 'Idle');
+    cmdOfficer.model.position.set(1.65, 0.02, 0.4);
+    cmdOfficer.model.rotation.y = 1.15;
+    icp.add(cmdOfficer.model);
+    ambientActors.push(cmdOfficer);
+  }
   scene.add(icp);
 
   // Blender Taiwanese Scooters parked neatly along curb
@@ -744,7 +774,7 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
   });
 }
 
-function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
+function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
   const g = new THREE.Group();
   g.position.set(-1.6, 0, -11.4);
 
@@ -836,11 +866,26 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
     }
   }
 
-  // Blender Sculpted Taiwan Fire Engine + Contact Shadow
+  // Blender Sculpted Taiwan Fire Engine + Dual Red Roof Strobe Bar + Contact Shadow
   const fireTruck = cloneModel(kit.fire_truck);
   fireTruck.position.set(9.8, 0, 1.2);
   fireTruck.rotation.y = -1.22;
   fireTruck.add(createContactShadow(3.1, 6.2, 0.68));
+  if (!isClay) {
+    const ftRedLMat = new THREE.MeshStandardMaterial({
+      color: 0xf81410,
+      emissive: 0xff140c,
+      emissiveIntensity: 3.0,
+      roughness: 0.15
+    });
+    const ftRedRMat = ftRedLMat.clone();
+    const podL = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.22), ftRedLMat);
+    podL.position.set(-0.46, 2.74, 1.78);
+    const podR = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.22), ftRedRMat);
+    podR.position.set(0.46, 2.74, 1.78);
+    fireTruck.add(podL, podR);
+    sceneStrobes.push({ leftMats: [ftRedLMat], rightMats: [ftRedRMat], speed: 7.4, phase: 1.1 });
+  }
   g.add(fireTruck);
 
   // Realistic Poly Haven Concrete Road Barriers (Realistic mode!) + Orange Traffic Cones
@@ -878,22 +923,31 @@ function buildBlenderAmbulance(vehicle, kit, isClay) {
   let doorL = null;
   let doorR = null;
   let gurney = null;
-  let sirenRedMat = null;
-  let sirenBlueMat = null;
+  const sirenLeftMats = [];
+  const sirenRightMats = [];
 
   model.traverse((child) => {
     if (child.name === 'Door_L') doorL = child;
     if (child.name === 'Door_R') doorR = child;
     if (child.name === 'Gurney') gurney = child;
-    if (child.isMesh && child.name === 'Siren_Red') {
+    // Taiwan Fire Ambulance Dual-Red Alternating LED Strobe Bars (Front & Rear BOTH RED!)
+    if (child.isMesh && (child.name === 'Siren_Red' || child.name === 'Siren_Red_RR')) {
       child.material = child.material.clone();
-      sirenRedMat = child.material;
+      if (!isClay) {
+        child.material.color?.setHex(0xfa120c);
+        child.material.emissive?.setHex(0xff140a);
+      }
+      sirenLeftMats.push(child.material);
     }
-    if (child.isMesh && child.name === 'Siren_Blue') {
+    if (child.isMesh && (child.name === 'Siren_Blue' || child.name === 'Siren_Red_RL')) {
       child.material = child.material.clone();
-      sirenBlueMat = child.material;
+      if (!isClay) {
+        child.material.color?.setHex(0xfa120c);
+        child.material.emissive?.setHex(0xff140a);
+      }
+      sirenRightMats.push(child.material);
     }
-    if (vehicle.isMutualAid && child.isMesh && child.material?.name?.includes('_Red')) {
+    if (vehicle.isMutualAid && child.isMesh && (child.material?.name?.includes('_Red') || child.material?.name?.includes('Battenburg_Red'))) {
       child.material = child.material.clone();
       child.material.color.setHex(0xd97706);
     }
@@ -901,16 +955,16 @@ function buildBlenderAmbulance(vehicle, kit, isClay) {
 
   group.add(model);
 
-  // Baked Ground Contact Shadow under tires & chassis (makes ambulance sit heavy on asphalt!)
-  group.add(createContactShadow(2.75, 5.4, isClay ? 0.45 : 0.74));
+  // Baked Ground Contact Shadow under tires & chassis (makes VW T4 sit heavy on asphalt!)
+  group.add(createContactShadow(2.55, 5.25, isClay ? 0.45 : 0.74));
 
-  // Crisp Mirrored "119" Decal right on the sloped front hood!
+  // Crisp Mirrored "119" Decal right on the sloped VW T4 front hood!
   const hoodDecal = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.08, 0.52),
+    new THREE.PlaneGeometry(0.96, 0.46),
     new THREE.MeshBasicMaterial({ map: getMirrored119Texture(), transparent: true, depthWrite: false })
   );
-  hoodDecal.position.set(0, isClay ? 1.24 : 1.48, isClay ? 2.18 : 2.12);
-  hoodDecal.rotation.x = -Math.PI / 2 + (isClay ? 0.24 : 0.34);
+  hoodDecal.position.set(0, isClay ? 1.24 : 1.18, isClay ? 2.18 : 2.02);
+  hoodDecal.rotation.x = -Math.PI / 2 + (isClay ? 0.24 : 0.36);
   group.add(hoodDecal);
 
   // Floating Callsign Plate (三民 91 / 竹北 91)
@@ -933,7 +987,7 @@ function buildBlenderAmbulance(vehicle, kit, isClay) {
   badgeTex.colorSpace = THREE.SRGBColorSpace;
   const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, depthTest: false }));
   badge.scale.set(2.35, 0.74, 1);
-  badge.position.set(0, 2.95, 0.1);
+  badge.position.set(0, 2.85, 0.1);
   group.add(badge);
 
   group.userData = {
@@ -941,8 +995,8 @@ function buildBlenderAmbulance(vehicle, kit, isClay) {
     doorL,
     doorR,
     gurney,
-    sirenRedMat,
-    sirenBlueMat
+    sirenLeftMats,
+    sirenRightMats
   };
 
   return group;
@@ -969,20 +1023,20 @@ function buildCarrierPair(kit, isClay) {
 
   if (!isClay && kit.emt_rigged) {
     const emtClips = kit._anims?.emt_rigged || [];
-    const front = createRiggedActor(kit.emt_rigged, emtClips, 'CarryStretcher');
-    const rear = createRiggedActor(kit.emt_rigged, emtClips, 'CarryStretcher');
-    // Sync front & rear carrier step cadence (in-step military stretcher carry!)
-    if (front.actions.CarryStretcher && rear.actions.CarryStretcher) {
-      rear.actions.CarryStretcher.time = front.actions.CarryStretcher.time;
+    // Rear EMT pushes the wheeled spring gurney (PushGurney); Front EMT steers & guides from front!
+    const front = createRiggedActor(kit.emt_rigged, emtClips, 'PushGurney');
+    const rear = createRiggedActor(kit.emt_rigged, emtClips, 'PushGurney');
+    if (front.actions.PushGurney && rear.actions.PushGurney) {
+      rear.actions.PushGurney.time = front.actions.PushGurney.time;
     }
-    front.model.position.set(0, 0, 1.08);
-    rear.model.position.set(0, 0, -1.04);
+    front.model.position.set(0, 0, 1.18);
+    rear.model.position.set(0, 0, -1.16);
     pairGroup.add(front.model, rear.model);
 
     const shF = createContactShadow(0.95, 0.95, 0.48);
-    shF.position.set(0, 0.022, 1.08);
+    shF.position.set(0, 0.022, 1.18);
     const shR = createContactShadow(0.95, 0.95, 0.48);
-    shR.position.set(0, 0.022, -1.04);
+    shR.position.set(0, 0.022, -1.16);
     pairGroup.add(shF, shR);
 
     return {
@@ -1285,6 +1339,8 @@ export default function Hsinchu3DStage({
     const vehicleNodes = new Map();
     const emtPool = [];
     const carrierPairPool = [];
+    const sceneStrobes = [];
+    const ambientActors = [];
     const cameraGlide = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() };
 
     const releaseCarrierPair = (node) => {
@@ -1411,7 +1467,19 @@ export default function Hsinchu3DStage({
         rainGeo.attributes.position.needsUpdate = true;
       }
 
-      // Realistic Skeletal Walking & 2-Person Stretcher Carrying (ZERO Floating / ZERO Sliding!)
+      // Animate ambient officers (Triage Tent & ICP Command SUV) + Live Dual Red Emergency Strobes!
+      ambientActors.forEach((act) => act.mixer?.update(dt));
+      sceneStrobes.forEach((st) => {
+        const onLeft = Math.floor(t * st.speed + st.phase) % 2 === 0;
+        st.leftMats.forEach((m) => {
+          if (m && 'emissiveIntensity' in m) m.emissiveIntensity = onLeft ? 3.8 : 0.22;
+        });
+        st.rightMats.forEach((m) => {
+          if (m && 'emissiveIntensity' in m) m.emissiveIntensity = !onLeft ? 3.8 : 0.22;
+        });
+      });
+
+      // Realistic Skeletal Walking & Wheeled Spring Gurney Pushing (ZERO Floating / ZERO Sliding!)
       patientNodes.forEach((node, pid) => {
         if (!node.group.visible) {
           releaseCarrierPair(node);
@@ -1422,7 +1490,7 @@ export default function Hsinchu3DStage({
         const dz = node.targetPos.z - cur.z;
         const dist = Math.hypot(dx, dz);
         const isMoving = dist > 0.12;
-        const speed = node.isBoarding ? 4.8 : node.pose === 'sitting' ? 3.2 : 3.0;
+        const speed = node.isBoarding ? 4.8 : node.pose === 'sitting' ? 3.2 : 3.1;
 
         if (isMoving) {
           const step = Math.min(dist, speed * dt);
@@ -1446,13 +1514,17 @@ export default function Hsinchu3DStage({
           node.group.rotation.y += diff * Math.min(1, dt * 6);
         }
 
-        // Drive real skeletal AnimationMixer + 2-Person Stretcher Carrier Choreography!
+        // Drive real skeletal AnimationMixer + Wheeled Spring Gurney (彈動擔架床) Choreography!
         if (node.isRigged && node.actor) {
           node.actor.mixer.update(dt);
           if (node.pose === 'sitting') {
             // Ambulatory Green Patient: walks on own two feet -> sits naturally on green tarp!
             releaseCarrierPair(node);
-            if (node.stretcherMesh) node.stretcherMesh.visible = false;
+            if (node.stretcherMesh) {
+              node.stretcherMesh.visible = false;
+              node.stretcherMesh.scale.y = 1.0;
+            }
+            node.actor.model.position.y += (0.0 - node.actor.model.position.y) * Math.min(1, dt * 10);
             node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
             if (isMoving) {
               node.actor.fadeTo('Walk', 0.18, speed / 2.25);
@@ -1462,29 +1534,38 @@ export default function Hsinchu3DStage({
               node.actor.fadeTo('SitIdle', 0.28, 1.0);
             }
           } else {
-            // Non-ambulatory Red / Yellow / Black / Untriaged Patient: lies supine on stretcher,
-            // physically carried at waist height by 2 walking EMTs whenever moving!
-            if (node.stretcherMesh) node.stretcherMesh.visible = true;
+            // Non-ambulatory Red / Yellow / Black / Untriaged Patient on Wheeled Spring Gurney (彈動擔架床)!
+            // Gurney wheels roll strictly ON THE GROUND (y = 0, ZERO floating!), patient lies flush on 0.67m orange mattress!
+            // During ambulance loading (isBoarding & near tailgate), spring legs compress smoothly from 1.0 -> 0.56!
+            const boardingFold = node.isBoarding && dist < 1.85 ? Math.max(0.56, 0.56 + (dist / 1.85) * 0.44) : 1.0;
+            if (node.stretcherMesh) {
+              node.stretcherMesh.visible = true;
+              node.stretcherMesh.scale.y += (boardingFold - node.stretcherMesh.scale.y) * Math.min(1, dt * 9);
+            }
+            const targetPatientY = 0.51 * (node.stretcherMesh ? node.stretcherMesh.scale.y : 1.0);
+            node.actor.model.position.y += (targetPatientY - node.actor.model.position.y) * Math.min(1, dt * 10);
+            if (node.sheetGroup) {
+              node.sheetGroup.position.y = node.actor.model.position.y;
+            }
+            node.carrySubGroup.position.y += (0.0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
             node.actor.fadeTo('LieSupine', 0.22, 1.0);
+
             if (isMoving) {
               if (!node.carrierPair) {
                 node.carrierPair = acquireCarrierPair(pid);
               }
-              const targetLift = node.carrierPair ? 0.56 : 0.0;
-              node.carrySubGroup.position.y += (targetLift - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
               if (node.carrierPair) {
                 const pair = node.carrierPair;
                 pair.group.visible = true;
                 pair.group.position.set(cur.x, 0.02, cur.z);
                 pair.group.rotation.y = node.group.rotation.y;
-                const carryScale = speed / 2.3;
-                pair.frontActor.fadeTo('CarryStretcher', 0.12, carryScale);
-                pair.rearActor.fadeTo('CarryStretcher', 0.12, carryScale);
+                const pushScale = speed / 2.35;
+                pair.frontActor.fadeTo('PushGurney', 0.14, pushScale);
+                pair.rearActor.fadeTo('PushGurney', 0.14, pushScale);
                 pair.frontActor.mixer.update(dt);
                 pair.rearActor.mixer.update(dt);
               }
             } else {
-              node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
               releaseCarrierPair(node);
             }
           }
@@ -1522,7 +1603,7 @@ export default function Hsinchu3DStage({
         }
       });
 
-      // Realistic Skeletal EMT Walking, Kneel-Treating & Standby Idle (ZERO Sliding!)
+      // Realistic Skeletal HCFD EMT Walking, Standing Gurney Care (StandTreat) & Standby Idle!
       emtPool.forEach((emt, idx) => {
         if (!emt.visible) return;
         const actor = emt.userData.actor;
@@ -1547,13 +1628,15 @@ export default function Hsinchu3DStage({
             if (actor) actor.fadeTo('Walk', 0.18, 1.45);
           } else {
             emt.position.y = actor ? 0.02 : 0.05 + Math.abs(Math.sin(t * 4.2 + idx)) * 0.04;
-            const restYaw = emt.userData.restYaw ?? -0.85;
+            const restYaw = emt.userData.restYaw ?? -Math.PI / 2;
             let diff = restYaw - emt.rotation.y;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
             emt.rotation.y += diff * Math.min(1, dt * 6);
             if (actor) {
-              actor.fadeTo(emt.userData.isTreating ? 'KneelTreat' : 'Idle', 0.25, 1.0);
+              // StandTreat leans naturally over the 0.67m wheeled gurney!
+              const treatClip = actor.actions.StandTreat ? 'StandTreat' : 'KneelTreat';
+              actor.fadeTo(emt.userData.isTreating ? treatClip : 'Idle', 0.25, 1.0);
             }
           }
         }
@@ -1686,14 +1769,15 @@ export default function Hsinchu3DStage({
         }
 
         const isDriving = vNode.phase === 'PULL_OUT' || vNode.phase === 'EXIT_LANE' || vNode.phase === 'ARRIVE_LANE' || vNode.phase === 'PARK_IN';
-        const flashSpeed = isDriving ? 9.5 : vNode.phase === 'BOARDING' ? 7.0 : 4.2;
+        const flashSpeed = isDriving ? 9.5 : vNode.phase === 'BOARDING' ? 7.2 : 4.8;
         const strobePhase = Math.floor(t * flashSpeed + idx) % 2 === 0;
-        if (g.userData.sirenRedMat) {
-          g.userData.sirenRedMat.emissiveIntensity = strobePhase ? 3.4 : 0.25;
-        }
-        if (g.userData.sirenBlueMat) {
-          g.userData.sirenBlueMat.emissiveIntensity = !strobePhase ? 3.4 : 0.25;
-        }
+        // Authentic Taiwan Fire Ambulance Dual-Red Alternating LED Strobe Flash!
+        (g.userData.sirenLeftMats || []).forEach((m) => {
+          if (m && 'emissiveIntensity' in m) m.emissiveIntensity = strobePhase ? 4.0 : 0.2;
+        });
+        (g.userData.sirenRightMats || []).forEach((m) => {
+          if (m && 'emissiveIntensity' in m) m.emissiveIntensity = !strobePhase ? 4.0 : 0.2;
+        });
 
         g.visible = vNode.phase !== 'OFFSCREEN' && Math.abs(g.position.x) < 35;
       });
@@ -1718,6 +1802,8 @@ export default function Hsinchu3DStage({
       vehicleNodes,
       emtPool,
       carrierPairPool,
+      sceneStrobes,
+      ambientActors,
       releaseCarrierPair,
       haloGeo,
       haloTex,
@@ -1742,7 +1828,7 @@ export default function Hsinchu3DStage({
         groundBaseMat.needsUpdate = true;
       }
 
-      buildBlenderUrbanBackdrop(scene, kit, isClay);
+      buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes, ambientActors);
 
       Object.values(ZONE_STATIONS).forEach((cfg) => {
         scene.add(buildBlenderTriagePad(kit, cfg, isClay, pbr));
@@ -1783,6 +1869,7 @@ export default function Hsinchu3DStage({
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       patientNodes.forEach((n) => n.actor?.mixer?.stopAllAction());
       emtPool.forEach((e) => e.userData?.actor?.mixer?.stopAllAction());
+      ambientActors.forEach((a) => a.mixer?.stopAllAction());
       carrierPairPool.forEach((p) => {
         p.frontActor?.mixer?.stopAllAction();
         p.rearActor?.mixer?.stopAllAction();
@@ -1842,13 +1929,13 @@ export default function Hsinchu3DStage({
     if (!eng || !eng.kit || !gameStateData || !modelsReady) return;
 
     const { patients = [], vehicles = [], manpower = {}, currentScenario = {} } = gameStateData;
-    const { patientNodes, vehicleNodes, emtPool, releaseCarrierPair, scene, disasterHolder, haloGeo, haloTex, kit } = eng;
+    const { patientNodes, vehicleNodes, emtPool, sceneStrobes, releaseCarrierPair, scene, disasterHolder, haloGeo, haloTex, kit } = eng;
 
     const scenId = currentScenario.id || 'scenario_collapse';
     if (eng.loadedScenarioId !== scenId) {
       eng.loadedScenarioId = scenId;
       disasterHolder.clear();
-      disasterHolder.add(buildBlenderDisasterGroup(scenId, kit, isClay));
+      disasterHolder.add(buildBlenderDisasterGroup(scenId, kit, isClay, sceneStrobes));
     }
 
     // 3A. Sync Ambulances FIRST so boarding patients know exact bay coordinates!
@@ -1946,6 +2033,7 @@ export default function Hsinchu3DStage({
               desiredPose === 'sitting' ? 'SitIdle' : 'LieSupine',
               { shirtHex }
             );
+            actor.model.position.y = desiredPose === 'sitting' ? 0.0 : 0.51;
             carrySubGroup.add(actor.model);
 
             if (kit.stretcher) {
@@ -1989,7 +2077,7 @@ export default function Hsinchu3DStage({
           badgeTex.colorSpace = THREE.SRGBColorSpace;
           const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, depthTest: false }));
           sprite.scale.set(isClay ? 1.9 : 1.72, isClay ? 1.9 : 1.72, 1);
-          sprite.position.set(0, desiredPose === 'sitting' ? 2.2 : 1.95, 0);
+          sprite.position.set(0, desiredPose === 'sitting' ? 2.2 : 2.35, 0);
           group.add(sprite);
 
           const spawnCol = slotIdx % 4;
@@ -2029,7 +2117,7 @@ export default function Hsinchu3DStage({
           }
         }
         if (node.badgeSprite) {
-          node.badgeSprite.position.y = desiredPose === 'sitting' ? 2.2 : 1.95;
+          node.badgeSprite.position.y = desiredPose === 'sitting' ? 2.2 : 2.35;
         }
         node.group.visible = true;
         const isSel = selectedPatientId === p.id;
