@@ -16,8 +16,8 @@ import {
   Minus,
   Plus,
   AlertTriangle,
-  Maximize2,
-  Minimize2
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import expectedActionsData from '../../assets/data/expected_actions.json';
 
@@ -34,8 +34,8 @@ const ROLE_ICON = {
   COMMANDER: Radio
 };
 
-function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction }) {
-  const { isPro, copy } = useSkin();
+function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction, onCollapseForPlacement }) {
+  const { copy } = useSkin();
   const {
     actionChecklist = {},
     skillsCooldown = {},
@@ -50,138 +50,127 @@ function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction 
     const def = expectedActionsData.find((a) => a.id === actionId);
     if (!def) return;
     if (def.requiresPlacement) {
-      setPendingAction(pendingAction?.id === def.id ? null : def);
+      const next = pendingAction?.id === def.id ? null : def;
+      setPendingAction(next);
+      if (next && onCollapseForPlacement) onCollapseForPlacement();
     } else {
       gameState.processActionChecklist(actionId);
     }
   };
 
   const tacticalButtons = [
-    { id: 'action_icp', icon: Flag, label: isPro ? '指揮站 ICP' : '指揮帳篷' },
-    { id: 'action_setup_treatment', icon: HeartPulse, label: isPro ? '處置區' : '急救區' },
-    { id: 'action_setup_staging', icon: Truck, label: isPro ? '集結區' : '救護車區' },
-    { id: 'action_request_als', icon: Radio, label: isPro ? '呼叫竹縣/苗栗支援' : '叫竹縣/苗栗支援', cdKey: 'req_als' },
-    { id: 'action_hospital_comms', icon: PhoneCall, label: isPro ? '五院 333 擴床' : '通知醫院加床', cdKey: 'hosp_comms' }
+    { id: 'action_icp', icon: Flag, label: '指揮站' },
+    { id: 'action_setup_treatment', icon: HeartPulse, label: '處置區' },
+    { id: 'action_setup_staging', icon: Truck, label: '集結區' },
+    { id: 'action_request_als', icon: Radio, label: '跨轄支援', cdKey: 'req_als' },
+    { id: 'action_hospital_comms', icon: PhoneCall, label: '醫院擴床', cdKey: 'hosp_comms' }
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto', padding: '0.7rem 0.85rem calc(0.85rem + env(safe-area-inset-bottom, 0px))', gap: '0.75rem', backgroundColor: 'var(--bg-app)' }}>
-      {/* Tactical Deployment Strip */}
-      <div>
-        <div style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--text-dim)', marginBottom: '0.4rem' }}>
-          {isPro ? '戰術設施與跨縣市聯防指令' : '救援設施與跨縣市支援指令'}
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-          {tacticalButtons.map((btn) => {
-            const IconComp = btn.icon;
-            const done = Boolean(actionChecklist[btn.id]) && !btn.cdKey;
-            const cd = btn.cdKey ? skillsCooldown[btn.cdKey] || 0 : 0;
-            const isPlacing = pendingAction?.id === btn.id;
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+      {/* Row 1: Compact Single-Row Facility & Support Buttons */}
+      <div className="no-scrollbar" style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto' }}>
+        {tacticalButtons.map((btn) => {
+          const IconComp = btn.icon;
+          const done = Boolean(actionChecklist[btn.id]) && !btn.cdKey;
+          const cd = btn.cdKey ? skillsCooldown[btn.cdKey] || 0 : 0;
+          const isPlacing = pendingAction?.id === btn.id;
 
-            return (
-              <button
-                key={btn.id}
-                type="button"
-                disabled={cd > 0}
-                onClick={() => handleFacilityBtn(btn.id)}
-                className="ah-btn"
-                style={{
-                  padding: '0.45rem 0.72rem',
-                  fontSize: '0.75rem',
-                  backgroundColor: isPlacing
-                    ? 'var(--color-yellow)'
-                    : done
-                      ? 'rgba(22,163,74,0.16)'
-                      : 'var(--bg-card)',
-                  color: isPlacing ? '#111' : done ? 'var(--color-green)' : 'var(--text-main)',
-                  border: `1.5px solid ${done ? 'var(--color-green)' : 'var(--border-main)'}`
-                }}
-              >
-                <IconComp size={14} />
-                <span>{cd > 0 ? `${btn.label} (${cd}s)` : `${done ? '✓ ' : ''}${btn.label}`}</span>
-              </button>
-            );
-          })}
-        </div>
+          return (
+            <button
+              key={btn.id}
+              type="button"
+              disabled={cd > 0}
+              onClick={() => handleFacilityBtn(btn.id)}
+              className="ah-btn"
+              style={{
+                flexShrink: 0,
+                padding: '0.36rem 0.58rem',
+                fontSize: '0.72rem',
+                backgroundColor: isPlacing
+                  ? 'var(--color-yellow)'
+                  : done
+                    ? 'rgba(22,163,74,0.28)'
+                    : 'rgba(255,255,255,0.1)',
+                color: isPlacing ? '#111' : done ? '#86efac' : 'var(--hud-text)',
+                border: `1px solid ${done ? '#4ade80' : 'var(--hud-border)'}`
+              }}
+            >
+              <IconComp size={13} />
+              <span>{cd > 0 ? `${btn.label} ${cd}s` : `${done ? '✓' : ''}${btn.label}`}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Dynamic Manpower Allocation */}
-      <div className="ah-card" style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', fontWeight: 900 }}>
-          <span style={{ color: 'var(--accent)' }}>{copy.commander.allocTitle}</span>
-          <span className="ah-num" style={{ color: 'var(--text-dim)' }}>
-            總小隊 {staffAllocation.totalPool}
-          </span>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
-          {['triage', 'treatment', 'transport'].map((gKey) => {
-            const gCopy = copy.commander.groups[gKey];
-            const val = staffAllocation[gKey] || 0;
-            return (
-              <div
-                key={gKey}
-                style={{
-                  padding: '0.55rem 0.45rem',
-                  borderRadius: 'var(--radius-btn)',
-                  backgroundColor: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '0.35rem'
-                }}
-              >
-                <span style={{ fontSize: '0.74rem', fontWeight: 800, textAlign: 'center' }}>{gCopy.name}</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <button
-                    type="button"
-                    disabled={val <= 0}
-                    onClick={() => gameState.adjustStaffAllocation(gKey, -1)}
-                    className="ah-btn"
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      backgroundColor: 'var(--bg-card)',
-                      color: 'var(--text-main)',
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <Minus size={14} />
-                  </button>
-                  <span className="ah-num" style={{ fontSize: '1.1rem', fontWeight: 900, minWidth: '18px', textAlign: 'center', color: 'var(--accent)' }}>
-                    {val}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => gameState.adjustStaffAllocation(gKey, 1)}
-                    className="ah-btn"
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      backgroundColor: 'var(--accent)',
-                      color: 'var(--accent-fg)'
-                    }}
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
+      {/* Row 2: Compact 3-Column Manpower Allocation */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.35rem' }}>
+        {['triage', 'treatment', 'transport'].map((gKey) => {
+          const gCopy = copy.commander.groups[gKey];
+          const val = staffAllocation[gKey] || 0;
+          return (
+            <div
+              key={gKey}
+              style={{
+                padding: '0.36rem 0.3rem',
+                borderRadius: 'var(--radius-btn)',
+                backgroundColor: 'rgba(0,0,0,0.24)',
+                border: '1px solid var(--hud-border)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '0.25rem'
+              }}
+            >
+              <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--hud-text-dim)' }}>{gCopy.name}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <button
+                  type="button"
+                  disabled={val <= 0}
+                  onClick={() => gameState.adjustStaffAllocation(gKey, -1)}
+                  className="ah-btn"
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    backgroundColor: 'rgba(255,255,255,0.1)',
+                    color: 'var(--hud-text)',
+                    border: '1px solid var(--hud-border)'
+                  }}
+                >
+                  <Minus size={12} />
+                </button>
+                <span className="ah-num" style={{ fontSize: '0.96rem', fontWeight: 900, minWidth: '14px', textAlign: 'center', color: 'var(--accent)' }}>
+                  {val}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => gameState.adjustStaffAllocation(gKey, 1)}
+                  className="ah-btn"
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)'
+                  }}
+                >
+                  <Plus size={12} />
+                </button>
               </div>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 export default function CommandCenterUI() {
-  const { isPro, copy } = useSkin();
+  const { copy } = useSkin();
   const [gameStateData, setGameStateData] = useState(gameState.getState());
   const [selectedPatientId, setSelectedPatientId] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [showManual, setShowManual] = useState(false);
-  const [full3DMode, setFull3DMode] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
   const [eventBanner, setEventBanner] = useState(null);
 
   useEffect(() => {
@@ -197,21 +186,43 @@ export default function CommandCenterUI() {
 
   useEffect(() => {
     if (!eventBanner) return;
-    const id = setTimeout(() => setEventBanner(null), 4400);
+    const id = setTimeout(() => setEventBanner(null), 4000);
     return () => clearTimeout(id);
   }, [eventBanner]);
 
   const {
-    score,
-    timeLeft,
+    score = 0,
+    timeLeft = 0,
     combo = 0,
     playerRole = 'TRIAGE',
+    patients = [],
+    vehicles = [],
     manpower = { parkedCars: 0, onSceneEmts: 2, neededEmts: 0, isShortage: false },
     activeCrisis
   } = gameStateData;
 
   const roleCopy = copy.roles[playerRole] || copy.roles.TRIAGE;
   const RoleIcon = ROLE_ICON[playerRole] || ScanEye;
+
+  const activePatients = patients.filter((p) => !p.transported);
+  const byZone = {
+    unknown: activePatients.filter((p) => p.status === 'unknown'),
+    red: activePatients.filter((p) => p.status === 'red' && p.hp > 0).sort((a, b) => a.hp - b.hp),
+    yellow: activePatients.filter((p) => p.status === 'yellow' && p.hp > 0).sort((a, b) => a.hp - b.hp),
+    green: activePatients.filter((p) => p.status === 'green'),
+    black: activePatients.filter((p) => p.status === 'black' && !p.coveredBlack)
+  };
+
+  // Cycle most urgent patient in a given triage color when tapping bottom dock chip
+  const handleQuickColorSelect = (zoneKey) => {
+    const list = byZone[zoneKey] || [];
+    if (list.length > 0) {
+      const curIdx = list.findIndex((p) => p.id === selectedPatientId);
+      const next = list[(curIdx + 1) % list.length];
+      setSelectedPatientId(next.id);
+    }
+    setPanelOpen(true);
+  };
 
   const handle3DZonePlacement = (coords) => {
     if (!pendingAction) return;
@@ -222,310 +233,467 @@ export default function CommandCenterUI() {
     const bonus = pendingAction.zoneRule?.[zone] || 150;
     gameState.processActionChecklist(pendingAction.id, bonus, coords);
     setPendingAction(null);
+    setPanelOpen(true);
   };
 
+  const emtCapacityPct = Math.min(
+    100,
+    Math.round(((manpower.neededEmts || 0) / Math.max(1, manpower.onSceneEmts || 2)) * 100)
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', overflow: 'hidden', backgroundColor: 'var(--bg-app)' }}>
-      {/* Top Translucent Command & Coupled Resource HUD */}
-      <header
-        style={{
-          backgroundColor: 'var(--bg-header)',
-          borderBottom: '1px solid var(--border-subtle)',
-          padding: '0.45rem 0.75rem',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.45rem',
-          flexShrink: 0,
-          zIndex: 45
-        }}
-      >
-        {/* Left: Role + Clock + Score + Coupled Cars & EMTs */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.28rem',
-              padding: '2px 8px',
-              borderRadius: 'var(--radius-pill)',
-              backgroundColor: 'var(--accent-soft)',
-              color: 'var(--accent)',
-              fontSize: '0.73rem',
-              fontWeight: 900
-            }}
-          >
-            <RoleIcon size={13} />
-            {roleCopy.name}
-          </span>
-
-          <div
-            className="ah-num"
-            style={{
-              fontSize: '1.1rem',
-              fontWeight: 900,
-              color: timeLeft <= 30 ? 'var(--color-red)' : 'var(--timer-color)'
-            }}
-          >
-            {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}
-          </div>
-
-          <span
-            className="ah-num"
-            style={{
-              padding: '2px 7px',
-              borderRadius: '6px',
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
-              fontSize: '0.72rem',
-              fontWeight: 800,
-              color: 'var(--text-main)'
-            }}
-          >
-            🚑 在場 {manpower.parkedCars} 台
-          </span>
-
-          <span
-            className="ah-num"
-            style={{
-              padding: '2px 7px',
-              borderRadius: '6px',
-              backgroundColor: manpower.isShortage ? 'rgba(239,68,68,0.18)' : 'var(--bg-surface)',
-              border: `1px solid ${manpower.isShortage ? 'var(--color-red)' : 'var(--border-subtle)'}`,
-              fontSize: '0.72rem',
-              fontWeight: 800,
-              color: manpower.isShortage ? 'var(--color-red)' : 'var(--color-green)'
-            }}
-          >
-            👨‍⚕️ 救護員 {manpower.onSceneEmts}（需 {manpower.neededEmts}）
-          </span>
-
-          <span className="ah-num" style={{ fontSize: '0.82rem', fontWeight: 900 }}>
-            {score.toLocaleString()}分
-          </span>
-
-          {combo >= 2 && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '2px',
-                padding: '2px 6px',
-                borderRadius: 'var(--radius-pill)',
-                backgroundColor: 'rgba(234,179,8,0.18)',
-                color: isPro ? '#fde047' : '#b45309',
-                fontSize: '0.7rem',
-                fontWeight: 900
-              }}
-            >
-              <Flame size={11} /> x{combo}
-            </span>
-          )}
-        </div>
-
-        {/* Right: Expand 3D View + Skin Switch + Help */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-          <button
-            type="button"
-            onClick={() => setFull3DMode((v) => !v)}
-            className="ah-btn mobile-only"
-            title="展開／收合全景 3D 現場"
-            style={{
-              padding: '0.3rem 0.55rem',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--accent)',
-              border: '1.5px solid var(--border-subtle)',
-              fontSize: '0.72rem'
-            }}
-          >
-            {full3DMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-            <span>{full3DMode ? '操作艙' : '全景3D'}</span>
-          </button>
-
-          <SkinSwitchPill />
-
-          <button
-            type="button"
-            onClick={() => setShowManual(true)}
-            className="ah-btn"
-            style={{
-              padding: '0.32rem 0.48rem',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--text-secondary)',
-              border: '1.5px solid var(--border-subtle)'
-            }}
-          >
-            <BookOpen size={15} />
-          </button>
-        </div>
-      </header>
-
-      {/* Deduplicated Single-Slot Radio / Causal Coaching Toast */}
-      {eventBanner && (
-        <div
-          onClick={() => setEventBanner(null)}
-          className="anim-slide-up"
-          style={{
-            backgroundColor:
-              eventBanner.type === 'PENALTY'
-                ? 'rgba(220,38,38,0.95)'
-                : eventBanner.type === 'WARNING'
-                  ? 'rgba(217,119,6,0.95)'
-                  : isPro
-                    ? 'rgba(8,145,178,0.94)'
-                    : 'rgba(234,88,12,0.95)',
-            color: '#ffffff',
-            padding: '0.42rem 0.85rem',
-            fontSize: '0.76rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.6rem',
-            cursor: 'pointer',
-            flexShrink: 0,
-            zIndex: 44
+    <div className="stage-fullscreen-root">
+      {/* Layer 1: Full-Bleed 100% 3D Hsinchu Diorama Canvas */}
+      <div className="stage-canvas-layer">
+        <Hsinchu3DStage
+          gameStateData={gameStateData}
+          selectedPatientId={selectedPatientId}
+          onPatientSelect={(pid) => {
+            setSelectedPatientId(pid);
+            setPanelOpen(true);
           }}
-        >
-          <div style={{ lineHeight: 1.35 }}>
-            <strong style={{ marginRight: '0.4rem' }}>
-              📻 {isPro ? eventBanner.name : (eventBanner.publicName || eventBanner.name)}:
-            </strong>
-            <span>{isPro ? eventBanner.description : (eventBanner.publicDescription || eventBanner.description)}</span>
-          </div>
-          <X size={14} style={{ flexShrink: 0 }} />
-        </div>
-      )}
+          onMapZoneClick={pendingAction ? handle3DZonePlacement : null}
+          onMegaphoneClick={() => gameState.processActionChecklist('action_megaphone')}
+          rightControlsTop={104}
+        />
+      </div>
 
-      {/* Responsive Split: Real 3D Hsinchu Stage (Top on Mobile / Left on Desktop) + Role Dock */}
-      <div className="hsinchu-3d-layout" style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative', minHeight: 0 }}>
-        {/* 3D Hsinchu Stage Protagonist */}
-        <div
-          className="stage-pane"
-          style={{
-            position: 'relative',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column'
-          }}
-        >
-          {pendingAction && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: '12px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                backgroundColor: 'var(--bg-card)',
-                border: '2px solid var(--color-yellow)',
-                borderRadius: 'var(--radius-card)',
-                padding: '0.45rem 0.85rem',
-                zIndex: 35,
-                fontSize: '0.76rem',
-                fontWeight: 900
-              }}
-            >
-              請點擊 3D 地面設置【{(copy.actions[pendingAction.id] || pendingAction).title}】
-            </div>
-          )}
-
-          <Hsinchu3DStage
-            gameStateData={gameStateData}
-            selectedPatientId={selectedPatientId}
-            onPatientSelect={(pid) => {
-              setSelectedPatientId(pid);
-              if (full3DMode) setFull3DMode(false);
-            }}
-            onMapZoneClick={pendingAction ? handle3DZonePlacement : null}
-            onMegaphoneClick={() => gameState.processActionChecklist('action_megaphone')}
-            compactMobile={true}
-          />
-        </div>
-
-        {/* Role Control Dock (Bottom on Mobile, Right Sidebar on Desktop) */}
-        {!full3DMode && (
-          <div className="dock-pane">
-            {playerRole === 'TRIAGE' && (
-              <TriagePhaseUI selectedPatientId={selectedPatientId} setSelectedPatientId={setSelectedPatientId} />
-            )}
-            {playerRole === 'TREATMENT' && <TreatmentUI />}
-            {playerRole === 'TRANSPORT' && (
-              <TransportUI selectedPatientId={selectedPatientId} setSelectedPatientId={setSelectedPatientId} />
-            )}
-            {playerRole === 'COMMANDER' && (
-              <CommanderControlsDock
-                gameStateData={gameStateData}
-                pendingAction={pendingAction}
-                setPendingAction={setPendingAction}
-              />
-            )}
-          </div>
-        )}
-
-        {/* Commander Crisis Decision Modal */}
-        {activeCrisis && (
-          <div
+      {/* Layer 2: Translucent Floating Mobile-First HUD Overlays */}
+      <div className="hud-overlay-layer">
+        {/* TOP FLOATING TRANSLUCENT STATUS HUD (Reference-Inspired Compact Glass Bar) */}
+        <div className="hud-top-bar-wrap">
+          <header
+            className="ah-hud-glass hud-interactive"
             style={{
-              position: 'absolute',
-              inset: 0,
-              backgroundColor: 'var(--bg-overlay)',
-              backdropFilter: 'blur(5px)',
-              zIndex: 85,
+              borderRadius: 'var(--radius-card)',
+              padding: '0.42rem 0.62rem',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '1rem'
+              flexDirection: 'column',
+              gap: '0.32rem'
             }}
           >
-            <div
-              className="ah-card anim-slide-up"
-              style={{
-                maxWidth: '480px',
-                width: '100%',
-                padding: '1.1rem',
-                border: '2px solid var(--color-red)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.75rem'
-              }}
-            >
-              <div style={{ fontSize: '0.76rem', fontWeight: 900, color: 'var(--color-red)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <AlertTriangle size={16} />
-                <span>{copy.commander.crisisTitle}</span>
+            {/* Row 1: Clock + Live Ambulance Strip + Role/Score + Style Switch + Help */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', minWidth: 0 }}>
+                <span
+                  className="ah-num"
+                  style={{
+                    fontSize: '1.15rem',
+                    fontWeight: 900,
+                    lineHeight: 1,
+                    color: timeLeft <= 30 ? '#f87171' : 'var(--hud-text)'
+                  }}
+                >
+                  {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}
+                </span>
+
+                {/* Compact Live Ambulance Icons Strip (like reference top bar!) */}
+                <div
+                  className="no-scrollbar"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.26rem',
+                    paddingLeft: '0.38rem',
+                    borderLeft: '1px solid var(--hud-border)',
+                    overflowX: 'auto'
+                  }}
+                >
+                  <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--hud-text)', whiteSpace: 'nowrap' }}>
+                    {manpower.parkedCars}台
+                  </span>
+                  {vehicles.slice(0, 5).map((v) => (
+                    <span
+                      key={v.id}
+                      title={`${v.callsign}：${v.departed ? `往${v.destHospitalShort} ${v.returnInSec}s` : '可派'}`}
+                      style={{
+                        display: 'inline-flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        lineHeight: 1,
+                        opacity: v.departed ? 0.48 : 1,
+                        fontSize: '0.68rem'
+                      }}
+                    >
+                      <span>🚑</span>
+                      <span
+                        className="ah-num"
+                        style={{
+                          fontSize: '0.52rem',
+                          fontWeight: 800,
+                          color: v.departed ? '#93c5fd' : '#86efac',
+                          marginTop: '1px'
+                        }}
+                      >
+                        {v.departed ? `${v.returnInSec}s` : '可派'}
+                      </span>
+                    </span>
+                  ))}
+                </div>
               </div>
-              <h3 style={{ fontSize: '1.08rem', fontWeight: 900 }}>
-                {isPro ? activeCrisis.name : (activeCrisis.publicName || activeCrisis.name)}
-              </h3>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                {isPro ? activeCrisis.description : (activeCrisis.publicDescription || activeCrisis.description)}
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {activeCrisis.choices.map((ch, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => gameState.resolveCrisis(idx)}
-                    className="ah-btn"
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.2rem',
+                    padding: '2px 6px',
+                    borderRadius: '999px',
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    fontSize: '0.65rem',
+                    fontWeight: 900
+                  }}
+                >
+                  <RoleIcon size={11} />
+                  {roleCopy.name}
+                </span>
+
+                <span className="ah-num" style={{ fontSize: '0.74rem', fontWeight: 900, color: 'var(--hud-text)' }}>
+                  {score.toLocaleString()}
+                </span>
+
+                {combo >= 2 && (
+                  <span
                     style={{
-                      width: '100%',
-                      minHeight: '46px',
-                      padding: '0.6rem 0.85rem',
-                      backgroundColor: idx === 0 ? 'var(--accent)' : 'var(--bg-surface)',
-                      color: idx === 0 ? 'var(--accent-fg)' : 'var(--text-main)',
-                      border: '1.5px solid var(--border-main)',
-                      fontSize: '0.82rem',
-                      textAlign: 'left',
-                      justifyContent: 'flex-start'
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '1px',
+                      padding: '1px 5px',
+                      borderRadius: '999px',
+                      backgroundColor: 'rgba(250,204,21,0.22)',
+                      color: '#fde047',
+                      fontSize: '0.64rem',
+                      fontWeight: 900
                     }}
                   >
-                    {isPro ? ch.proLabel : ch.pubLabel}
-                  </button>
-                ))}
+                    <Flame size={10} />x{combo}
+                  </span>
+                )}
+
+                <SkinSwitchPill />
+
+                <button
+                  type="button"
+                  onClick={() => setShowManual(true)}
+                  className="ah-btn"
+                  title="玩法說明"
+                  style={{
+                    padding: '0.26rem 0.36rem',
+                    backgroundColor: 'rgba(255,255,255,0.08)',
+                    color: 'var(--hud-text)',
+                    border: '1px solid var(--hud-border)'
+                  }}
+                >
+                  <BookOpen size={13} />
+                </button>
               </div>
             </div>
+
+            {/* Row 2: Slim EMT Caregiver Load Bar (Matches Reference Top Bar!) */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
+              <span className="ah-num" style={{ color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
+                救護員 <strong style={{ color: 'var(--hud-text)' }}>{manpower.onSceneEmts}</strong> 名，照顧需要{' '}
+                <strong style={{ color: manpower.isShortage ? '#f87171' : 'var(--hud-text)' }}>{manpower.neededEmts}</strong> 名
+              </span>
+              <div
+                style={{
+                  flex: 1,
+                  height: '6px',
+                  borderRadius: '999px',
+                  backgroundColor: 'rgba(255,255,255,0.14)',
+                  overflow: 'hidden'
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.max(8, emtCapacityPct)}%`,
+                    height: '100%',
+                    borderRadius: '999px',
+                    backgroundColor: manpower.isShortage ? '#ef4444' : emtCapacityPct > 70 ? '#facc15' : '#4ade80',
+                    transition: 'width 0.25s ease'
+                  }}
+                />
+              </div>
+              <span
+                style={{
+                  fontSize: '0.66rem',
+                  fontWeight: 900,
+                  color: manpower.isShortage ? '#f87171' : '#4ade80',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {manpower.isShortage ? '⚠️ 吃緊' : '充裕'}
+              </span>
+            </div>
+          </header>
+
+          {/* Compact Floating Radio / Causal Toast (Non-Blocking) */}
+          {eventBanner && (
+            <div
+              onClick={() => setEventBanner(null)}
+              className="anim-slide-up hud-interactive"
+              style={{
+                backgroundColor:
+                  eventBanner.type === 'PENALTY'
+                    ? 'rgba(220,38,38,0.88)'
+                    : eventBanner.type === 'WARNING'
+                      ? 'rgba(217,119,6,0.9)'
+                      : 'rgba(14,116,144,0.88)',
+                backdropFilter: 'blur(8px)',
+                color: '#ffffff',
+                padding: '0.34rem 0.65rem',
+                borderRadius: '10px',
+                fontSize: '0.72rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.45rem',
+                cursor: 'pointer'
+              }}
+            >
+              <div style={{ lineHeight: 1.3 }}>
+                <strong>📻 {eventBanner.name}：</strong>
+                <span>{eventBanner.description}</span>
+              </div>
+              <X size={13} style={{ flexShrink: 0 }} />
+            </div>
+          )}
+
+          {/* Facility Placement Hint Pill */}
+          {pendingAction && (
+            <div
+              className="hud-interactive anim-slide-up"
+              style={{
+                alignSelf: 'center',
+                backgroundColor: 'rgba(234,179,8,0.92)',
+                color: '#111827',
+                borderRadius: '999px',
+                padding: '0.32rem 0.8rem',
+                fontSize: '0.74rem',
+                fontWeight: 900,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                boxShadow: '0 4px 16px rgba(0,0,0,0.35)'
+              }}
+            >
+              <span>📍 請點擊 3D 地面設置【{(copy.actions[pendingAction.id] || pendingAction).title}】</span>
+              <button
+                type="button"
+                onClick={() => setPendingAction(null)}
+                style={{ border: 'none', background: 'rgba(0,0,0,0.16)', borderRadius: '999px', padding: '2px 5px', cursor: 'pointer', fontWeight: 900 }}
+              >
+                取消
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* BOTTOM FLOATING TRANSLUCENT ACTION CARD + PERSISTENT 4-COLOR QUICK DOCK */}
+        <div className="hud-bottom-dock-wrap">
+          {/* Contextual Compact Role Action Card (Collapsible -> Maximizes 3D Viewport!) */}
+          {panelOpen && (
+            <div
+              className="ah-hud-glass-strong hud-interactive anim-slide-up"
+              style={{
+                borderRadius: 'var(--radius-card)',
+                padding: '0.52rem 0.62rem',
+                position: 'relative'
+              }}
+            >
+              {playerRole === 'TRIAGE' && (
+                <TriagePhaseUI
+                  selectedPatientId={selectedPatientId}
+                  setSelectedPatientId={setSelectedPatientId}
+                  onCollapse={() => setPanelOpen(false)}
+                />
+              )}
+              {playerRole === 'TREATMENT' && (
+                <TreatmentUI
+                  selectedPatientId={selectedPatientId}
+                  setSelectedPatientId={setSelectedPatientId}
+                  onCollapse={() => setPanelOpen(false)}
+                />
+              )}
+              {playerRole === 'TRANSPORT' && (
+                <TransportUI
+                  selectedPatientId={selectedPatientId}
+                  setSelectedPatientId={setSelectedPatientId}
+                  onCollapse={() => setPanelOpen(false)}
+                />
+              )}
+              {playerRole === 'COMMANDER' && (
+                <CommanderControlsDock
+                  gameStateData={gameStateData}
+                  pendingAction={pendingAction}
+                  setPendingAction={setPendingAction}
+                  onCollapseForPlacement={() => setPanelOpen(false)}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Persistent Ultra-Compact Bottom Translucent Color Quick-Select Bar (Like Reference!) */}
+          <div
+            className="ah-hud-glass hud-interactive"
+            style={{
+              borderRadius: 'var(--radius-card)',
+              padding: '0.35rem 0.42rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.32rem'
+            }}
+          >
+            {playerRole === 'TRIAGE' && byZone.unknown.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleQuickColorSelect('unknown')}
+                className="ah-btn ah-num"
+                style={{
+                  padding: '0.36rem 0.5rem',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(2,132,199,0.88)',
+                  color: '#ffffff',
+                  fontSize: '0.74rem',
+                  flexShrink: 0
+                }}
+              >
+                <span>?</span>
+                <span>{byZone.unknown.length}</span>
+              </button>
+            )}
+
+            <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.28rem' }}>
+              {[
+                { key: 'red', label: '紅', bg: '#dc2626', fg: '#ffffff' },
+                { key: 'yellow', label: '黃', bg: '#ca8a04', fg: '#ffffff' },
+                { key: 'green', label: '綠', bg: '#16a34a', fg: '#ffffff' },
+                { key: 'black', label: '黑', bg: '#334155', fg: '#e2e8f0' }
+              ].map((c) => {
+                const count = byZone[c.key].length;
+                const selMatch = patients.find((p) => p.id === selectedPatientId)?.status === c.key;
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => handleQuickColorSelect(c.key)}
+                    className="ah-btn ah-num"
+                    style={{
+                      padding: '0.36rem 0.25rem',
+                      borderRadius: '10px',
+                      backgroundColor: count > 0 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.03)',
+                      color: 'var(--hud-text)',
+                      border: selMatch ? '1.5px solid var(--accent)' : '1px solid var(--hud-border)',
+                      opacity: count === 0 ? 0.52 : 1,
+                      fontSize: '0.78rem'
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '20px',
+                        height: '20px',
+                        borderRadius: '6px',
+                        backgroundColor: c.bg,
+                        color: c.fg,
+                        fontSize: '0.68rem',
+                        fontWeight: 900
+                      }}
+                    >
+                      {c.label}
+                    </span>
+                    <span style={{ fontWeight: 900 }}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPanelOpen((v) => !v)}
+              className="ah-btn"
+              title={panelOpen ? '收合操作卡以檢視全畫面 3D 現場' : '展開操作卡'}
+              style={{
+                padding: '0.36rem 0.48rem',
+                borderRadius: '10px',
+                backgroundColor: panelOpen ? 'rgba(255,255,255,0.1)' : 'var(--accent)',
+                color: panelOpen ? 'var(--hud-text)' : 'var(--accent-fg)',
+                border: '1px solid var(--hud-border)',
+                fontSize: '0.7rem',
+                flexShrink: 0
+              }}
+            >
+              {panelOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+            </button>
           </div>
-        )}
+        </div>
       </div>
+
+      {/* Commander Crisis Decision Modal */}
+      {activeCrisis && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: 'var(--bg-overlay)',
+            backdropFilter: 'blur(6px)',
+            zIndex: 85,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem'
+          }}
+        >
+          <div
+            className="ah-card anim-slide-up"
+            style={{
+              maxWidth: '460px',
+              width: '100%',
+              padding: '1rem',
+              border: '2px solid var(--color-red)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.65rem'
+            }}
+          >
+            <div style={{ fontSize: '0.76rem', fontWeight: 900, color: '#f87171', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <AlertTriangle size={16} />
+              <span>{copy.commander.crisisTitle}</span>
+            </div>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 900 }}>{activeCrisis.name}</h3>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              {activeCrisis.description}
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              {activeCrisis.choices.map((ch, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => gameState.resolveCrisis(idx)}
+                  className="ah-btn"
+                  style={{
+                    width: '100%',
+                    minHeight: '44px',
+                    padding: '0.55rem 0.8rem',
+                    backgroundColor: idx === 0 ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
+                    color: idx === 0 ? 'var(--accent-fg)' : 'var(--text-main)',
+                    border: '1px solid var(--border-main)',
+                    fontSize: '0.8rem',
+                    textAlign: 'left',
+                    justifyContent: 'flex-start'
+                  }}
+                >
+                  {ch.proLabel || ch.pubLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showManual && <GameManualModal onClose={() => setShowManual(false)} />}
     </div>

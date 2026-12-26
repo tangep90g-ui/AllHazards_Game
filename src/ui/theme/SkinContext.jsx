@@ -1,55 +1,97 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { COPY } from './skinCopy';
 
-const STORAGE_KEY = 'allhazards_ui_skin';
+const STORAGE_KEY = 'allhazards_art_style';
+
+export const ART_STYLES = {
+  realistic: {
+    id: 'realistic',
+    name: '台灣微縮實景',
+    shortName: '微縮實景',
+    badge: '方案一・寫實沙盤',
+    tagline: '真實皺摺帆布、道地新竹街景騎樓與暖陽長影',
+    previewImg: '/style_realistic.jpg',
+    icon: '🏙️'
+  },
+  clay: {
+    id: 'clay',
+    name: '微縮公仔黏土',
+    shortName: '微縮公仔',
+    badge: '方案三・風格化玩具',
+    tagline: '圓潤 3.5 頭身救護公仔、高辨識度動作與溫暖黏土質感',
+    previewImg: '/style_clay.jpg',
+    icon: '🧸'
+  }
+};
+
+function normalizeStyle(raw) {
+  if (raw === 'clay' || raw === 'public') return 'clay';
+  return 'realistic';
+}
 
 const SkinContext = createContext({
-  skin: 'pro',
+  style: 'realistic',
+  skin: 'realistic',
+  isRealistic: true,
+  isClay: false,
   isPro: true,
   isPublic: false,
+  setStyle: () => {},
+  toggleStyle: () => {},
   setSkin: () => {},
   toggleSkin: () => {},
-  copy: COPY.pro
+  copy: COPY.realistic
 });
 
 export function SkinProvider({ children }) {
-  const [skin, setSkinState] = useState(() => {
+  const [style, setStyleState] = useState(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved === 'public' ? 'public' : 'pro';
+      const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('allhazards_ui_skin');
+      return normalizeStyle(saved);
     } catch {
-      return 'pro';
+      return 'realistic';
     }
   });
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-skin', skin);
+    document.documentElement.setAttribute('data-skin', style);
+    document.documentElement.setAttribute('data-style', style);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', skin === 'pro' ? '#070b14' : '#fff8f1');
+      metaTheme.setAttribute('content', style === 'realistic' ? '#0f172a' : '#292524');
     }
     try {
-      localStorage.setItem(STORAGE_KEY, skin);
+      localStorage.setItem(STORAGE_KEY, style);
     } catch {
       // ignore storage errors in restricted webviews
     }
-  }, [skin]);
+  }, [style]);
 
-  const setSkin = (next) => {
-    if (next === 'pro' || next === 'public') setSkinState(next);
+  const setStyle = (next) => {
+    const normalized = normalizeStyle(next);
+    setStyleState(normalized);
   };
 
-  const toggleSkin = () => {
-    setSkinState((prev) => (prev === 'pro' ? 'public' : 'pro'));
+  const toggleStyle = () => {
+    setStyleState((prev) => (prev === 'realistic' ? 'clay' : 'realistic'));
   };
+
+  const isRealistic = style === 'realistic';
+  const isClay = style === 'clay';
 
   const value = {
-    skin,
-    isPro: skin === 'pro',
-    isPublic: skin === 'public',
-    setSkin,
-    toggleSkin,
-    copy: COPY[skin]
+    style,
+    skin: style,
+    isRealistic,
+    isClay,
+    // Keep unified readable terminology across both art styles
+    isPro: true,
+    isPublic: false,
+    setStyle,
+    toggleStyle,
+    setSkin: setStyle,
+    toggleSkin: toggleStyle,
+    copy: COPY[style] || COPY.realistic
   };
 
   return <SkinContext.Provider value={value}>{children}</SkinContext.Provider>;
@@ -60,51 +102,51 @@ export function useSkin() {
 }
 
 /**
- * Compact pill switcher shown in headers so players can toggle
- * between 專業版 and 民眾版 anytime (even mid-game) without losing progress.
+ * Compact translucent pill switcher shown in HUD / modals so players can switch
+ * between 台灣微縮實景 (方案一) and 微縮公仔黏土 (方案三) anytime without losing progress.
  */
 export function SkinSwitchPill({ size = 'sm' }) {
-  const { isPro, setSkin, toggleSkin } = useSkin();
+  const { isRealistic, setStyle, toggleStyle } = useSkin();
 
   if (size === 'segmented') {
     return (
       <div
         style={{
           display: 'inline-flex',
-          padding: '4px',
+          padding: '3px',
           borderRadius: 'var(--radius-pill)',
           backgroundColor: 'var(--bg-surface)',
-          border: '1.5px solid var(--border-main)',
-          gap: '4px'
+          border: '1px solid var(--border-main)',
+          gap: '3px'
         }}
       >
         <button
           type="button"
-          onClick={() => setSkin('pro')}
+          onClick={() => setStyle('realistic')}
           className="ah-btn"
           style={{
-            padding: '0.45rem 0.9rem',
-            fontSize: '0.8rem',
+            padding: '0.38rem 0.78rem',
+            fontSize: '0.76rem',
             borderRadius: 'var(--radius-pill)',
-            backgroundColor: isPro ? 'var(--accent)' : 'transparent',
-            color: isPro ? 'var(--accent-fg)' : 'var(--text-dim)'
+            backgroundColor: isRealistic ? 'var(--accent)' : 'transparent',
+            color: isRealistic ? 'var(--accent-fg)' : 'var(--text-dim)'
           }}
         >
-          🛡️ 專業混搭版
+          🏙️ 台灣微縮實景
         </button>
         <button
           type="button"
-          onClick={() => setSkin('public')}
+          onClick={() => setStyle('clay')}
           className="ah-btn"
           style={{
-            padding: '0.45rem 0.9rem',
-            fontSize: '0.8rem',
+            padding: '0.38rem 0.78rem',
+            fontSize: '0.76rem',
             borderRadius: 'var(--radius-pill)',
-            backgroundColor: !isPro ? 'var(--accent)' : 'transparent',
-            color: !isPro ? 'var(--accent-fg)' : 'var(--text-dim)'
+            backgroundColor: !isRealistic ? 'var(--accent)' : 'transparent',
+            color: !isRealistic ? 'var(--accent-fg)' : 'var(--text-dim)'
           }}
         >
-          🧡 民眾版
+          🧸 微縮公仔黏土
         </button>
       </div>
     );
@@ -113,21 +155,21 @@ export function SkinSwitchPill({ size = 'sm' }) {
   return (
     <button
       type="button"
-      onClick={toggleSkin}
-      title="一鍵切換專業混搭版與民眾白話版（遊戲進度與規則完全相同）"
-      className="ah-btn"
+      onClick={toggleStyle}
+      title="切換 3D 畫面風格：台灣微縮實景 ⇄ 微縮公仔黏土"
+      className="ah-btn ah-glass-pill"
       style={{
-        padding: '0.32rem 0.65rem',
-        fontSize: '0.74rem',
+        padding: '0.28rem 0.56rem',
+        fontSize: '0.7rem',
         borderRadius: 'var(--radius-pill)',
-        backgroundColor: 'var(--accent-soft)',
-        color: 'var(--accent)',
-        border: '1.5px solid var(--border-main)',
+        backgroundColor: 'var(--hud-pill-bg)',
+        color: 'var(--hud-text)',
+        border: '1px solid var(--hud-border)',
         whiteSpace: 'nowrap'
       }}
     >
-      <span>{isPro ? '🛡️ 專業版' : '🧡 民眾版'}</span>
-      <span style={{ opacity: 0.8 }}>⇄</span>
+      <span>{isRealistic ? '🏙️ 實景' : '🧸 公仔'}</span>
+      <span style={{ opacity: 0.7 }}>⇄</span>
     </button>
   );
 }
