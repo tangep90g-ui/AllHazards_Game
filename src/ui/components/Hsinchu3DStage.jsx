@@ -736,11 +736,16 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
   const icpRightMats = [];
   icpModel.traverse((child) => {
     if (!child.isMesh) return;
-    if (child.name === 'Siren_Red' || child.name === 'ICP_MastBeacon') {
+    const nm = child.name || '';
+    if (nm.startsWith('Siren_Red') || nm.startsWith('ICP_MastBeacon')) {
       child.material = child.material.clone();
+      child.material.color?.setHex(0xfa120c);
+      child.material.emissive?.setHex(0xff140a);
       icpLeftMats.push(child.material);
-    } else if (child.name === 'Siren_Blue') {
+    } else if (nm.startsWith('Siren_Blue')) {
       child.material = child.material.clone();
+      child.material.color?.setHex(0xfa120c);
+      child.material.emissive?.setHex(0xff140a);
       icpRightMats.push(child.material);
     }
   });
@@ -907,25 +912,32 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
     }
   }
 
-  // Blender Sculpted Taiwan Fire Engine + Dual Red Roof Strobe Bar + Contact Shadow
+  // Blender Sculpted Taiwan Mercedes-Benz Atego Water Tender Fire Engine + Built-in Flush Dual Red Strobes!
   const fireTruck = cloneModel(kit.fire_truck);
   fireTruck.position.set(9.8, 0, 1.2);
   fireTruck.rotation.y = -1.22;
-  fireTruck.add(createContactShadow(3.1, 6.2, 0.68));
+  fireTruck.add(createContactShadow(3.1, 7.6, 0.68));
   if (!isClay) {
-    const ftRedLMat = new THREE.MeshStandardMaterial({
-      color: 0xf81410,
-      emissive: 0xff140c,
-      emissiveIntensity: 3.0,
-      roughness: 0.15
+    const ftLeftMats = [];
+    const ftRightMats = [];
+    fireTruck.traverse((child) => {
+      if (!child.isMesh) return;
+      const nm = child.name || '';
+      if (nm.startsWith('Siren_Red_RR') || (nm.startsWith('Siren_Red') && !nm.startsWith('Siren_Red_RL'))) {
+        child.material = child.material.clone();
+        child.material.color?.setHex(0xfa120c);
+        child.material.emissive?.setHex(0xff140a);
+        ftLeftMats.push(child.material);
+      } else if (nm.startsWith('Siren_Blue') || nm.startsWith('Siren_Red_RL')) {
+        child.material = child.material.clone();
+        child.material.color?.setHex(0xfa120c);
+        child.material.emissive?.setHex(0xff140a);
+        ftRightMats.push(child.material);
+      }
     });
-    const ftRedRMat = ftRedLMat.clone();
-    const podL = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.22), ftRedLMat);
-    podL.position.set(-0.46, 2.74, 1.78);
-    const podR = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.22), ftRedRMat);
-    podR.position.set(0.46, 2.74, 1.78);
-    fireTruck.add(podL, podR);
-    sceneStrobes.push({ leftMats: [ftRedLMat], rightMats: [ftRedRMat], speed: 7.4, phase: 1.1 });
+    if (ftLeftMats.length || ftRightMats.length) {
+      sceneStrobes.push({ leftMats: ftLeftMats, rightMats: ftRightMats, speed: 7.4, phase: 1.1 });
+    }
   }
   g.add(fireTruck);
 
@@ -979,11 +991,13 @@ function buildBlenderAmbulance(vehicle, kit, isClay) {
   const sirenRightMats = [];
 
   model.traverse((child) => {
-    if (child.name === 'Door_L') doorL = child;
-    if (child.name === 'Door_R') doorR = child;
-    if (child.name === 'Gurney') gurney = child;
+    const nm = child.name || '';
+    // Match Door_L / Door_L.002 / Door_L002 (GLTFLoader strips dots!) without matching Door_L_Panel
+    if (/^Door_L(\.?\d+)?$/.test(nm)) doorL = child;
+    if (/^Door_R(\.?\d+)?$/.test(nm)) doorR = child;
+    if (nm === 'Gurney') gurney = child;
     // Taiwan Fire Ambulance Dual-Red Alternating LED Strobe Bars (Front & Rear BOTH RED!)
-    if (child.isMesh && (child.name === 'Siren_Red' || child.name === 'Siren_Red_RR')) {
+    if (child.isMesh && (nm.startsWith('Siren_Red_RR') || (nm.startsWith('Siren_Red') && !nm.startsWith('Siren_Red_RL')))) {
       child.material = child.material.clone();
       if (!isClay) {
         child.material.color?.setHex(0xfa120c);
@@ -991,7 +1005,7 @@ function buildBlenderAmbulance(vehicle, kit, isClay) {
       }
       sirenLeftMats.push(child.material);
     }
-    if (child.isMesh && (child.name === 'Siren_Blue' || child.name === 'Siren_Red_RL')) {
+    if (child.isMesh && (nm.startsWith('Siren_Blue') || nm.startsWith('Siren_Red_RL'))) {
       child.material = child.material.clone();
       if (!isClay) {
         child.material.color?.setHex(0xfa120c);
@@ -1848,7 +1862,7 @@ export default function Hsinchu3DStage({
 
         // Rear doors & gurney ONLY open when vehicle is completely PARKED or BOARDING!
         const doorsOpen = vNode.phase === 'PARKED' || vNode.phase === 'BOARDING';
-        const targetAngle = doorsOpen ? 1.45 : 0;
+        const targetAngle = doorsOpen ? (isClay ? 1.45 : 1.85) : 0;
         if (g.userData.doorL) {
           g.userData.doorL.rotation.y += (targetAngle - g.userData.doorL.rotation.y) * Math.min(1, dt * 8);
         }
