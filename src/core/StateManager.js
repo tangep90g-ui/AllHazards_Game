@@ -299,6 +299,7 @@ class StateManager {
         },
         actionOrder: [],
         relocationCount: 0,
+        crisisMarkers: [], // [{ id, crisisId, label, sub, icon, safe, x, y, radiusPct, time }]
         criticalFails: [] // [{ code, title, desc, time, mitigated }]
       },
       score: 0,
@@ -1568,17 +1569,71 @@ class StateManager {
     const crisis = this.state.activeCrisis;
     if (!crisis || !crisis.choices) return;
     const choice = crisis.choices[choiceIndex] || crisis.choices[0];
+    const isSafe = choice.effect === 'SAFE_PAUSE';
 
     this.state.score += choice.scoreDelta;
     this.state.metrics.crisesResolved += 1;
-    if (choice.effect === 'SAFE_PAUSE') {
+
+    // Place a persistent tactical marker on Commander's 3D Macro Map reflecting this crisis action!
+    if (this.state.commander) {
+      const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+      const hx = site.hazard.x;
+      const hy = site.hazard.y;
+      const markerCatalog = {
+        evt_collapse_aftershock: {
+          safe: { icon: '🚧', label: '餘震警戒封鎖線', sub: '暫停熱區搜救・確保安全', x: hx, y: Math.min(82, hy + 13), radiusPct: site.hotRadiusPct + 4 },
+          risky: { icon: '⚠️', label: '落石冒進風險區', sub: '未撤離造成二次威脅', x: hx + 4, y: hy + 6, radiusPct: 9 }
+        },
+        evt_train_smoke: {
+          safe: { icon: '💨', label: '消防排煙與上風防線', sub: '排煙壓制＋上風移位', x: Math.max(14, hx - 14), y: hy + 8, radiusPct: 12 },
+          risky: { icon: '⚠️', label: '濃煙干擾處置點', sub: '未移位致效率受阻', x: hx + 6, y: hy + 10, radiusPct: 10 }
+        },
+        evt_chem_wind: {
+          safe: { icon: '🚿', label: '緊急簡易除污走廊', sub: '沖水除污＋遷移上風', x: Math.max(15, hx - 18), y: Math.min(80, hy + 14), radiusPct: 13 },
+          risky: { icon: '☣️', label: '化學二次污染擴散點', sub: '略過除污造成污染', x: Math.min(86, hx + 12), y: Math.min(82, hy + 14), radiusPct: 12 }
+        },
+        evt_stadium_surge: {
+          safe: { icon: '👮', label: '警力單向救護專道', sub: '人車分流・暢通進出', x: 24, y: 82, radiusPct: 13 },
+          risky: { icon: '⚠️', label: '出口人潮壅塞瓶頸', sub: '未設管制線阻礙通行', x: hx, y: Math.min(86, hy + 14), radiusPct: 11 }
+        },
+        evt_pileup_fire: {
+          safe: { icon: '🚒', label: '消防水線擴大警戒圈', sub: '水線掩護撤離', x: hx, y: hy, radiusPct: site.hotRadiusPct + 6 },
+          risky: { icon: '🔥', label: '高熱危害暴露區', sub: '貼近火燒車危險急救', x: hx + 6, y: hy + 8, radiusPct: 10 }
+        },
+        evt_family_media: {
+          safe: { icon: '⛺', label: '冷區家屬與媒體窗口', sub: '外圍統一接待・保護急救線', x: 18, y: 84, radiusPct: 10 },
+          risky: { icon: '⚠️', label: '家屬闖入干擾點', sub: '處置動線受干擾', x: this.state.commander.placements?.treatment?.x ?? 68, y: this.state.commander.placements?.treatment?.y ?? 68, radiusPct: 9 }
+        }
+      };
+      const def = markerCatalog[crisis.id]?.[isSafe ? 'safe' : 'risky'] || {
+        icon: isSafe ? '🛡️' : '⚠️',
+        label: isSafe ? `${crisis.name}・安全處置` : `${crisis.name}・冒進風險`,
+        sub: choice.proLabel || '',
+        x: isSafe ? 22 : hx + 5,
+        y: isSafe ? 78 : hy + 8,
+        radiusPct: 11
+      };
+      this.state.commander.crisisMarkers = [
+        ...(this.state.commander.crisisMarkers || []).filter((m) => m.crisisId !== crisis.id),
+        {
+          id: `CM-${crisis.id}-${Date.now()}`,
+          crisisId: crisis.id,
+          crisisName: crisis.name,
+          safe: isSafe,
+          time: this._formatElapsedTimestamp(),
+          ...def
+        }
+      ];
+    }
+
+    if (isSafe) {
       this.state.metrics.crisesSafeChoices += 1;
       this.state.triagePauseSec = 4;
       globalEvents.emit('INCIDENT_EVENT', {
-        name: '✓ 指揮官安全決策',
+        name: '✓ 指揮官安全決策（已標示於巨觀圖）',
         publicName: '安全第一決策正確！',
-        description: `完成【${crisis.name}】安全處置（+${choice.scoreDelta}），確保全體救護與搜救人員零二次傷害！`,
-        publicDescription: `正確避開二次危險（+${choice.scoreDelta}），保護好現場隊員安全！`,
+        description: `完成【${crisis.name}】安全處置（+${choice.scoreDelta}），已於巨觀戰術圖標記防線，確保全體人員零二次傷害！`,
+        publicDescription: `正確避開二次危險（+${choice.scoreDelta}），並已標示於巨觀地圖上！`,
         type: 'BONUS',
         value: choice.scoreDelta
       });
@@ -1594,7 +1649,7 @@ class StateManager {
       }
       this.spawnPatients(1);
       globalEvents.emit('INCIDENT_EVENT', {
-        name: '⚠️ 冒進指揮風險警示',
+        name: '⚠️ 冒進指揮風險警示（已標示於巨觀圖）',
         publicName: '太冒險了！造成額外危險！',
         description: `未執行安全管制強行推進，現場新增 1 名受波及傷患 (${choice.scoreDelta})！`,
         publicDescription: `沒有先避開危險導致現場多出 1 位受傷者 (${choice.scoreDelta})！`,

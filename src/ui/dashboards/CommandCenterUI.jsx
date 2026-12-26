@@ -220,7 +220,15 @@ function CommanderControlsDock({
           }}
         >
           <MapIcon size={12} />
-          <span>{macroOpen ? '返回3D實戰' : commander.windShifted ? '⚠️巨觀圖/遷站' : '巨觀圖/遷站'}</span>
+          <span>
+            {macroOpen
+              ? '返回3D實戰'
+              : commander.windShifted
+                ? '⚠️巨觀圖/遷站'
+                : (commander.crisisMarkers || []).length > 0
+                  ? `巨觀圖(${commander.crisisMarkers.length}標示)`
+                  : '巨觀圖/遷站'}
+          </span>
         </button>
 
         {macroOpen &&
