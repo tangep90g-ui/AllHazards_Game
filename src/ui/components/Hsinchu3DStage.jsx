@@ -1655,9 +1655,11 @@ export default function Hsinchu3DStage({
         roughness: 1
       });
       const puff = new THREE.Mesh(smokeGeo, smMat);
-      puff.position.set(-2.0 + (Math.random() - 0.5) * 4.0, 1 + i * 0.9, -11.2 + (Math.random() - 0.5) * 2.2);
+      const ox = -2.0 + (Math.random() - 0.5) * 4.0;
+      const oz = -11.2 + (Math.random() - 0.5) * 2.2;
+      puff.position.set(ox, 1 + i * 0.9, oz);
       scene.add(puff);
-      smokePuffs.push({ mesh: puff, phase: i * 0.72, baseOpacity: isClay ? 0.78 : 0.48 });
+      smokePuffs.push({ mesh: puff, originX: ox, originZ: oz, phase: i * 0.72, baseOpacity: isClay ? 0.78 : 0.48 });
     }
 
     // Diagonal Rainfall
@@ -1873,10 +1875,16 @@ export default function Hsinchu3DStage({
       }
       controls.update();
 
+      const windDeg = engineRef.current?.liveWindDeg ?? 45;
+      const toRad = (((windDeg + 180) % 360) * Math.PI) / 180;
+      const wdx = Math.sin(toRad) * 0.55;
+      const wdz = -Math.cos(toRad) * 0.55;
       fireLight.intensity = 2.8 + Math.sin(t * 11) * 0.8 + Math.cos(t * 17) * 0.35;
       smokePuffs.forEach((p) => {
         const cycle = (t * 0.95 + p.phase) % 7.5;
-        p.mesh.position.y = 1.2 + cycle * 1.05;
+        p.mesh.position.x = p.originX + wdx * cycle;
+        p.mesh.position.z = p.originZ + wdz * cycle;
+        p.mesh.position.y = 1.2 + cycle * 0.95;
         const s = 0.6 + cycle * 0.24;
         p.mesh.scale.set(s, s, s);
         p.mesh.material.opacity = Math.max(0, p.baseOpacity - cycle * (p.baseOpacity / 7.5));
@@ -2469,6 +2477,7 @@ export default function Hsinchu3DStage({
       staffAllocation = { triage: 2, treatment: 2, transport: 2 }
     } = gameStateData;
     const role = gameStateData.playerRole || 'TRIAGE';
+    eng.liveWindDeg = gameStateData.commander?.currentWindDeg ?? 45;
     const {
       patientNodes,
       vehicleNodes,

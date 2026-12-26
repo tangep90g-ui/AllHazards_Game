@@ -5,6 +5,11 @@ import patientTemplates from '../assets/data/patient_templates.json';
 import incidentEvents from '../assets/data/incident_events.json';
 import expectedActions from '../assets/data/expected_actions.json';
 import scenarios from '../assets/data/scenarios.json';
+import {
+  getCommanderSiteConfig,
+  evaluateMacroPlacement,
+  getWindCompassLabel
+} from '../assets/data/commander_sites';
 
 function hashSeed(str) {
   let h = 1779033703 ^ str.length;
@@ -249,6 +254,11 @@ class StateManager {
         return { ...e, triggerAt, warningFired: false, fired: false };
       });
 
+    const siteCfg = getCommanderSiteConfig(scenario.id);
+    const chosenPreset =
+      siteCfg.presets[Math.floor(this.rng() * siteCfg.presets.length)] || siteCfg.presets[0];
+    const setupLimitSec = difficulty === 'train' ? null : difficulty === 'nightmare' ? 35 : 50;
+
     this.state = {
       phase: 'DISPATCH',
       playerRole: chosenRole,
@@ -257,6 +267,40 @@ class StateManager {
       seedString,
       totalDuration: diffCfg.duration,
       timeLeft: diffCfg.duration,
+      commander: {
+        phase: 'SETUP', // 'SETUP' (Macro 0-patient recon/build) -> 'OPS' (Meso 3D live ops)
+        macroMapOpen: true,
+        siteId: siteCfg.id,
+        weatherPreset: chosenPreset,
+        currentWindDeg: chosenPreset.windFromDeg,
+        windSpeedMs: chosenPreset.windSpeedMs,
+        windShifted: false,
+        setupTimeLimit: setupLimitSec,
+        setupTimeLeft: setupLimitSec,
+        setupElapsedSec: 0,
+        relocateCooldownSec: 0,
+        deconContaminationSec: 0,
+        placements: {
+          icp: null,
+          decon: null,
+          treatment: null,
+          staging: null
+        },
+        methaneReport: {
+          submitted: false,
+          hazardType: null,
+          casualtyScale: null,
+          hospital333: false,
+          mutualAidPreAlert: false,
+          reportHazmatDecon: false,
+          accurateHazard: false,
+          accurateScale: false,
+          submittedPhase: null
+        },
+        actionOrder: [],
+        relocationCount: 0,
+        criticalFails: [] // [{ code, title, desc, time, mitigated }]
+      },
       score: 0,
       combo: 0,
       maxCombo: 0,
@@ -500,6 +544,19 @@ class StateManager {
     const role = this.state.playerRole;
     const diffCfg = DIFFICULTY_CONFIG[this.state.difficulty] || DIFFICULTY_CONFIG.combat;
 
+    // COMMANDER MODE starts in Stage 1 (SETUP): 0 patients, 0 parked vehicles, blank macro aerial site!
+    if (role === 'COMMANDER') {
+      this.state.commander.phase = 'SETUP';
+      this.state.commander.macroMapOpen = true;
+      this.state.patients = [];
+      this.state.vehicles = [];
+      this._recalcCoupledManpower();
+      if (this.timerId) clearInterval(this.timerId);
+      this.timerId = setInterval(() => this._tickSecond(), 1000);
+      this.emitUpdate();
+      return;
+    }
+
     // Spawn authentic Hsinchu City 1st-alarm 91 & 92 units!
     if (this.state.vehicles.length === 0) {
       const initialCarCount = role === 'TRANSPORT' ? diffCfg.initialCars + 1 : diffCfg.initialCars;
@@ -509,7 +566,7 @@ class StateManager {
     }
 
     const newPatients = [];
-    const count = role === 'COMMANDER' ? diffCfg.initialCount + 2 : diffCfg.initialCount;
+    const count = diffCfg.initialCount;
     const guaranteedCats =
       role === 'TREATMENT'
         ? ['red', 'red', 'yellow', 'yellow', 'red', 'yellow', 'green']
@@ -530,7 +587,6 @@ class StateManager {
           ? this._pickWeightedTemplate(guaranteedCats[i])
           : this._pickWeightedTemplate();
 
-      // Guarantee high-value clinical learning cases for Triage & Treatment officers!
       if (role === 'TRIAGE') {
         if (i === 0 && massiveBleedTpl) tpl = massiveBleedTpl;
         else if (i === 4 && airwayObstructTpl) tpl = airwayObstructTpl;
@@ -549,7 +605,6 @@ class StateManager {
       );
 
       if (role === 'TREATMENT' && i < 6) {
-        // Place 2 Red + 3 Yellow (including 1-2 under-triaged latent Red!) directly onto Treatment Mats!
         if (p.trueTriageStatus === 'red' && (i === 1 || i === 4)) {
           p.status = 'yellow';
           p.aiUnderTriaged = true;
@@ -563,10 +618,6 @@ class StateManager {
         p.status = p.trueTriageStatus;
         p.lastExpectedStatus = p.trueTriageStatus;
         if (i === 0 || i === 1) p.isStabilized = true;
-      } else if (role === 'COMMANDER' && i < 3) {
-        // Start Commander with an immediate live 3-stage pipeline (some triaged, some untriaged)
-        p.status = p.trueTriageStatus;
-        p.lastExpectedStatus = p.trueTriageStatus;
       }
 
       newPatients.push(p);
@@ -576,6 +627,251 @@ class StateManager {
 
     if (this.timerId) clearInterval(this.timerId);
     this.timerId = setInterval(() => this._tickSecond(), 1000);
+    this.emitUpdate();
+  }
+
+  _recordCriticalFail(code, title, desc) {
+    const cmd = this.state.commander;
+    if (!cmd) return;
+    const existing = cmd.criticalFails.find((cf) => cf.code === code);
+    if (existing) {
+      existing.mitigated = false;
+      existing.desc = desc;
+      return;
+    }
+    cmd.criticalFails.push({
+      code,
+      title,
+      desc,
+      time: cmd.phase === 'SETUP' ? `建置 ${cmd.setupElapsedSec}s` : this._formatElapsedTimestamp(),
+      mitigated: false
+    });
+  }
+
+  _mitigateCriticalFail(code) {
+    const cmd = this.state.commander;
+    if (!cmd || this.state.difficulty === 'nightmare') return;
+    const existing = cmd.criticalFails.find((cf) => cf.code === code);
+    if (existing) existing.mitigated = true;
+  }
+
+  toggleCommanderMacroMap(forceOpen = null) {
+    if (!this.state.commander) return;
+    if (this.state.commander.phase === 'SETUP') {
+      this.state.commander.macroMapOpen = true;
+    } else {
+      this.state.commander.macroMapOpen =
+        forceOpen === null ? !this.state.commander.macroMapOpen : Boolean(forceOpen);
+    }
+    this.emitUpdate();
+  }
+
+  placeCommanderFacility(facilityKey, pt) {
+    const cmd = this.state.commander;
+    if (!cmd) return;
+    if (cmd.phase === 'OPS' && cmd.relocateCooldownSec > 0) return;
+
+    const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+    const evalRec = evaluateMacroPlacement(site, facilityKey, pt, cmd.currentWindDeg, cmd.weatherPreset);
+    const wasPlaced = Boolean(cmd.placements[facilityKey]);
+
+    cmd.placements[facilityKey] = {
+      ...evalRec,
+      placedPhase: cmd.phase,
+      relocated: wasPlaced && cmd.phase === 'OPS'
+    };
+
+    if (!cmd.actionOrder.includes(facilityKey)) {
+      cmd.actionOrder.push(facilityKey);
+    }
+
+    // Mirror into legacy tacticalAssets + zonePlacements so 3D view & legacy metrics stay synced
+    const legacyIdMap = {
+      icp: 'action_icp',
+      treatment: 'action_setup_treatment',
+      staging: 'action_setup_staging',
+      decon: 'action_setup_decon'
+    };
+    const legacyId = legacyIdMap[facilityKey] || facilityKey;
+    const worldX = ((evalRec.x / 100) - 0.5) * 34;
+    const worldZ = ((evalRec.y / 100) - 0.5) * 28;
+    this.state.tacticalAssets = [
+      ...this.state.tacticalAssets.filter((a) => a.id !== legacyId),
+      {
+        id: legacyId,
+        x: evalRec.x,
+        y: evalRec.y,
+        worldX,
+        worldZ,
+        zone: evalRec.zone,
+        optimal: evalRec.optimal,
+        dangerHot: evalRec.danger,
+        type: legacyId
+      }
+    ];
+    this.state.metrics.zonePlacements[legacyId] = {
+      zone: evalRec.zone,
+      optimal: evalRec.optimal,
+      dangerHot: evalRec.danger,
+      inPlume: evalRec.inPlume,
+      reason: evalRec.reason
+    };
+    this.state.actionChecklist[legacyId] = evalRec.optimal ? 'success' : 'suboptimal';
+
+    if (cmd.phase === 'OPS') {
+      cmd.relocationCount += 1;
+      if (this.state.difficulty === 'nightmare') {
+        cmd.relocateCooldownSec = 12;
+      }
+      // Check if relocation successfully mitigated CF-1 or CF-2!
+      const icpSafe = !cmd.placements.icp || !cmd.placements.icp.danger;
+      const treatSafe = !cmd.placements.treatment || !cmd.placements.treatment.danger;
+      if (icpSafe && treatSafe) {
+        this._mitigateCriticalFail('CF-1');
+      }
+      if (site.requiresDecon && cmd.placements.decon && !cmd.placements.decon.danger) {
+        this._mitigateCriticalFail('CF-2');
+      }
+      this.state.score += evalRec.optimal ? 100 : 0;
+    } else {
+      this.state.score += evalRec.optimal ? 160 : evalRec.danger ? -40 : 80;
+    }
+
+    this.emitUpdate();
+  }
+
+  submitMethaneReport({ hazardType, casualtyScale, hospital333, mutualAidPreAlert, reportHazmatDecon }) {
+    const cmd = this.state.commander;
+    if (!cmd) return;
+    const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+    const accurateHazard = hazardType === site.expectedHazardType;
+    const accurateScale = casualtyScale === 'mci_10_20' || casualtyScale === 'mci_30_plus';
+    const firstSubmit = !cmd.methaneReport.submitted;
+
+    cmd.methaneReport = {
+      submitted: true,
+      hazardType,
+      casualtyScale,
+      hospital333: Boolean(hospital333),
+      mutualAidPreAlert: Boolean(mutualAidPreAlert),
+      reportHazmatDecon: Boolean(reportHazmatDecon),
+      accurateHazard,
+      accurateScale,
+      submittedPhase: cmd.phase
+    };
+    if (!cmd.actionOrder.includes('methane')) {
+      cmd.actionOrder.push('methane');
+    }
+
+    if (hospital333 && this.state.metrics.hospitalCommsCalled === 0) {
+      this.state.metrics.hospitalCommsCalled += 1;
+      this.state.hospitals.forEach((h) => {
+        if (h.acceptsRed) h.redCap += 2;
+        h.yellowCap += 2;
+      });
+    }
+    if (mutualAidPreAlert && firstSubmit) {
+      this.state.metrics.mutualAidCalled += 1;
+    }
+    if (firstSubmit) {
+      let pts = 140;
+      if (accurateHazard) pts += 80;
+      if (accurateScale) pts += 60;
+      if (hospital333) pts += 60;
+      this.state.score += pts;
+    }
+    this._mitigateCriticalFail('CF-4');
+    this.emitUpdate();
+  }
+
+  launchCommanderRescue(autoTimedOut = false) {
+    const cmd = this.state.commander;
+    if (!cmd || cmd.phase !== 'SETUP') return;
+
+    const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+    const diffCfg = DIFFICULTY_CONFIG[this.state.difficulty] || DIFFICULTY_CONFIG.combat;
+
+    cmd.phase = 'OPS';
+    cmd.macroMapOpen = false; // Smoothly enter Meso 3D Live Operations!
+    cmd.actionOrder.push('launch_rescue');
+
+    // Audit Stage-1 Critical Fails cleanly on launch (real consequences, zero lecturing popups!)
+    const { icp, decon, treatment } = cmd.placements;
+    if (!icp && !treatment) {
+      this._recordCriticalFail(
+        'CF-3',
+        '未先控場即放行搜救',
+        '尚未建立前進指揮站（ICP）與醫療處置區即核准搜救進場，造成三組運作混亂（初期效率 -35%）。'
+      );
+    }
+    if ((icp && icp.danger) || (treatment && treatment.danger)) {
+      const badName = icp?.danger && treatment?.danger ? 'ICP 與處置區' : icp?.danger ? 'ICP 指揮站' : '醫療處置區';
+      this._recordCriticalFail(
+        'CF-1',
+        '安全隔離違規（熱區／下風處設站）',
+        `${badName}設於熱區或濃煙／毒氣下風處，人員暴露於危害中（處置效率 -50%、傷患加速惡化）。`
+      );
+    }
+    if (site.requiresDecon && (!decon || decon.danger)) {
+      cmd.deconContaminationSec = 20;
+      this._recordCriticalFail(
+        'CF-2',
+        '化災未設除污站即動員',
+        '竹科化災未於安全區設立除污站（Decon）即帶出傷患，導致處置區與先遣救護車二次化學污染停擺 20 秒！'
+      );
+    }
+
+    // If hospital 333 was NOT activated in METHANE, hospitals start with tighter baseline red capacity!
+    if (!cmd.methaneReport.hospital333) {
+      this.state.hospitals.forEach((h) => {
+        if (h.acceptsRed && h.redCap > 1) h.redCap -= 1;
+      });
+    }
+
+    // Spawn 1st-alarm Hsinchu ambulances & initial wave of casualties coming out of Hot Zone!
+    if (this.state.vehicles.length === 0) {
+      for (let c = 0; c < diffCfg.initialCars; c++) {
+        this._spawnNextCityUnit(false);
+      }
+      // If Commander pre-alerted mutual aid in METHANE, 1 backup arrives fast!
+      if (cmd.methaneReport.mutualAidPreAlert && this.mutualRosterQueue.length > 0) {
+        const mutSpec = this.mutualRosterQueue.shift();
+        this.state.incomingMutualAid.push({ spec: mutSpec, arriveInSec: 12 });
+      }
+    }
+
+    const initialCount = diffCfg.initialCount + 1;
+    const guaranteedCats = ['red', 'yellow', 'green', 'green', 'red', 'black'];
+    const newPatients = [];
+    for (let i = 0; i < initialCount; i++) {
+      const tpl =
+        i < guaranteedCats.length
+          ? this._pickWeightedTemplate(guaranteedCats[i])
+          : this._pickWeightedTemplate();
+      const p = new Patient(
+        i + 1,
+        Math.floor(this.rng() * 64) + 18,
+        Math.floor(this.rng() * 56) + 18,
+        tpl,
+        this.rng
+      );
+      newPatients.push(p);
+    }
+    this.state.patients = newPatients;
+    this._recalcCoupledManpower();
+
+    globalEvents.emit('INCIDENT_EVENT', {
+      name: autoTimedOut ? '⏱️ 建置時限屆滿・先遣隊進入熱區' : '🚀 搜救動員開始（進入階段 2 實戰）',
+      publicName: '搜救組進入現場救出傷患！',
+      description:
+        cmd.deconContaminationSec > 0
+          ? '⚠️ 未設除污站造成二次化學污染！現場救護運作受阻 20 秒，請立刻切回巨觀圖補設除污站！'
+          : '特搜與檢傷組已依你架設的配置進場運作；可隨時點擊右上「巨觀圖」監控風向變化與遷站。',
+      publicDescription: '搜救組開始帶出傷患！請注意三區人力平衡並留意風向變化！',
+      type: cmd.deconContaminationSec > 0 ? 'PENALTY' : 'BONUS',
+      value: 0
+    });
+
     this.emitUpdate();
   }
 
@@ -589,6 +885,65 @@ class StateManager {
   _tickSecond() {
     const diffCfg = DIFFICULTY_CONFIG[this.state.difficulty] || DIFFICULTY_CONFIG.combat;
     const role = this.state.playerRole;
+
+    // Stage 1 (COMMANDER SETUP): 0 casualties yet, only setup timer runs!
+    if (role === 'COMMANDER' && this.state.commander?.phase === 'SETUP') {
+      this.state.commander.setupElapsedSec += 1;
+      if (this.state.commander.setupTimeLeft !== null) {
+        this.state.commander.setupTimeLeft -= 1;
+        if (this.state.commander.setupTimeLeft <= 0) {
+          this.launchCommanderRescue(true);
+          return;
+        }
+      }
+      this.emitUpdate();
+      return;
+    }
+
+    // Commander Stage 2 (OPS): relocation cooldown, contamination halt & dynamic Phase-2 Wind Shift!
+    if (role === 'COMMANDER' && this.state.commander?.phase === 'OPS') {
+      const cmd = this.state.commander;
+      if (cmd.relocateCooldownSec > 0) cmd.relocateCooldownSec -= 1;
+      if (cmd.deconContaminationSec > 0) cmd.deconContaminationSec -= 1;
+
+      const shiftTriggerSec = Math.round(this.state.totalDuration * 0.56);
+      if (
+        this.state.difficulty !== 'train' &&
+        !cmd.windShifted &&
+        this.state.timeLeft <= shiftTriggerSec &&
+        cmd.weatherPreset
+      ) {
+        cmd.windShifted = true;
+        cmd.currentWindDeg = cmd.weatherPreset.phase2WindFromDeg;
+        const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+        // Re-evaluate all existing station placements against the NEW wind direction!
+        ['icp', 'decon', 'treatment', 'staging'].forEach((fk) => {
+          const prev = cmd.placements[fk];
+          if (prev) {
+            const nextEval = evaluateMacroPlacement(site, fk, prev, cmd.currentWindDeg, cmd.weatherPreset);
+            cmd.placements[fk] = { ...prev, ...nextEval };
+          }
+        });
+        const threatened =
+          (cmd.placements.icp && cmd.placements.icp.danger) ||
+          (cmd.placements.treatment && cmd.placements.treatment.danger);
+        if (threatened) {
+          this._recordCriticalFail(
+            'CF-1',
+            '風向突變・站點落入下風區',
+            `階段 2 風向轉為 ${getWindCompassLabel(cmd.currentWindDeg)}，原設指揮站／處置區落入下風處！`
+          );
+        }
+        globalEvents.emit('INCIDENT_EVENT', {
+          name: `💨 氣象突變：轉${getWindCompassLabel(cmd.currentWindDeg)}`,
+          publicName: `風向改變了（轉${getWindCompassLabel(cmd.currentWindDeg)}）！`,
+          description: `${cmd.weatherPreset.phase2ShiftBrief} 請切回「巨觀圖」確認站點是否須緊急遷站！`,
+          publicDescription: `${cmd.weatherPreset.phase2ShiftBrief} 快看巨觀地圖確認站點安全！`,
+          type: threatened ? 'PENALTY' : 'WARNING',
+          value: 0
+        });
+      }
+    }
 
     if (this.state.timeLeft > 0) {
       this.state.timeLeft -= 1;
@@ -768,8 +1123,19 @@ class StateManager {
     }
 
     // Patient physiology, coupled mat-care & treatment loop
-    const hasWarmTreatmentAsset = this.state.tacticalAssets.some((a) => a.type === 'action_setup_treatment');
-    const treatmentZoneBonus = hasWarmTreatmentAsset ? 1.25 : 1.0;
+    const cmdOps = role === 'COMMANDER' ? this.state.commander : null;
+    const hasOptimalTreatment = cmdOps
+      ? Boolean(cmdOps.placements.treatment && !cmdOps.placements.treatment.danger)
+      : this.state.tacticalAssets.some((a) => a.type === 'action_setup_treatment');
+    const treatmentInHazard = Boolean(cmdOps?.placements?.treatment?.danger);
+    const deconHalted = Boolean(cmdOps && cmdOps.deconContaminationSec > 0);
+    const treatmentZoneBonus = deconHalted
+      ? 0.25
+      : treatmentInHazard
+        ? 0.5
+        : hasOptimalTreatment
+          ? 1.25
+          : 1.0;
 
     this.state.patients.forEach((p) => {
       if (p.transported || p.hp <= 0) return;
@@ -817,6 +1183,7 @@ class StateManager {
 
       const bleedFactor = p.vitals.hasMassiveBleed && !p.vitals.tourniquetApplied ? 1.4 : 0.72;
       const misTriagedFactor = p.status !== 'unknown' && p.status !== p.trueTriageStatus ? 1.35 : 1.0;
+      const hazardExposureFactor = treatmentInHazard && p.status !== 'unknown' ? 1.45 : 1.0;
       // Coupled "車走人也走" penalty: uncared patients on mats decay 2.1x faster!
       const uncaredPenalty = p.status !== 'unknown' && p.hasMatCare === false ? 2.1 : 0.85;
       const roleFairness = role === 'TRIAGE' && p.status === p.trueTriageStatus ? 0.55 : 0.85;
@@ -826,7 +1193,7 @@ class StateManager {
         p.hp -= rawDecay * bleedFactor * diffCfg.decayMult * roleFairness;
       } else if (p.status !== 'black') {
         const baseDecay = p.trueTriageStatus === 'red' ? 1.85 : 0.75;
-        p.hp -= baseDecay * bleedFactor * misTriagedFactor * uncaredPenalty * diffCfg.decayMult * roleFairness;
+        p.hp -= baseDecay * bleedFactor * misTriagedFactor * hazardExposureFactor * uncaredPenalty * diffCfg.decayMult * roleFairness;
       }
 
       if (p.hp <= 0) {
@@ -867,8 +1234,13 @@ class StateManager {
   _tickAiTeammates() {
     const role = this.state.playerRole;
     const alloc = this.state.staffAllocation;
-    const hasIcp = this.state.tacticalAssets.some((a) => a.type === 'action_icp');
-    const icpBoost = hasIcp ? 1.25 : 1.0;
+    const cmdOps = role === 'COMMANDER' ? this.state.commander : null;
+    const hasIcp = cmdOps
+      ? Boolean(cmdOps.placements.icp && !cmdOps.placements.icp.danger)
+      : this.state.tacticalAssets.some((a) => a.type === 'action_icp');
+    const noCommandPenalty = cmdOps && !cmdOps.placements.icp && !cmdOps.placements.treatment ? 0.65 : 1.0;
+    const deconPenalty = cmdOps && cmdOps.deconContaminationSec > 0 ? 0.35 : 1.0;
+    const icpBoost = (hasIcp ? 1.25 : 1.0) * noCommandPenalty * deconPenalty;
 
     if (role !== 'TRIAGE' && this.state.triagePauseSec <= 0) {
       const teams = role === 'COMMANDER' ? alloc.triage : 2;
@@ -999,6 +1371,25 @@ class StateManager {
 
   finishMatch() {
     if (this.timerId) clearInterval(this.timerId);
+    // Final Commander Critical Fail Audit (CF-4 METHANE & CF-6 Avoidable Deaths)
+    if (this.state.playerRole === 'COMMANDER' && this.state.commander) {
+      const cmd = this.state.commander;
+      if (!cmd.methaneReport.submitted) {
+        this._recordCriticalFail(
+          'CF-4',
+          '未發送 119 METHANE 初報',
+          '全場未向 119 勤務中心發送 METHANE 初報與責任醫院動員預警，造成資訊斷鏈。'
+        );
+      }
+      const deathLimit = this.state.difficulty === 'train' ? 3 : 2;
+      if ((this.state.metrics.avoidableDeaths || 0) >= deathLimit) {
+        this._recordCriticalFail(
+          'CF-6',
+          '現場大量可避免死亡',
+          `演練期間累積 ${this.state.metrics.avoidableDeaths} 名可避免死亡，達重大失職門檻（≥ ${deathLimit} 人）。`
+        );
+      }
+    }
     this.state.phase = 'AFTER_ACTION_REPORT';
     const earnedXp = Math.max(50, Math.round(Math.max(0, this.state.score) / 12));
     this.state.earnedXp = earnedXp;
@@ -1193,6 +1584,11 @@ class StateManager {
       });
     } else if (choice.effect === 'RISKY_RUSH') {
       this.state.metrics.crisesRiskyChoices += 1;
+      this._recordCriticalFail(
+        'CF-5',
+        '二次災害冒進指揮（安全失職）',
+        `面對【${crisis.name}】未先撤離或管制安全而強行冒進，造成現場二次傷害風險。`
+      );
       if (!this.state.keyMistakeInsight) {
         this.state.keyMistakeInsight = `${this._formatElapsedTimestamp()} 面對【${crisis.name}】未優先確保現場安全而強行冒進，造成二次風險與額外傷患。`;
       }

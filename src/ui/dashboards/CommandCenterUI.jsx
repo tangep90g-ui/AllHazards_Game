@@ -17,14 +17,20 @@ import {
   Plus,
   AlertTriangle,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Map as MapIcon,
+  ShieldAlert,
+  Play
 } from 'lucide-react';
 import expectedActionsData from '../../assets/data/expected_actions.json';
+import { getCommanderSiteConfig, getWindCompassLabel } from '../../assets/data/commander_sites';
 
 import TriagePhaseUI from './TriagePhaseUI';
 import TransportUI from './TransportUI';
 import TreatmentUI from './TreatmentUI';
 import Hsinchu3DStage from '../components/Hsinchu3DStage';
+import CommanderMacroMap from '../components/CommanderMacroMap';
+import MethaneReportModal from '../components/MethaneReportModal';
 import GameManualModal from '../components/GameManualModal';
 
 const ROLE_ICON = {
@@ -34,17 +40,30 @@ const ROLE_ICON = {
   COMMANDER: Radio
 };
 
-function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction, onCollapseForPlacement }) {
+function CommanderControlsDock({
+  gameStateData,
+  pendingFacility,
+  setPendingFacility,
+  onOpenMethane
+}) {
   const { copy } = useSkin();
   const {
     patients = [],
-    actionChecklist = {},
     skillsCooldown = {},
-    metrics = {},
+    difficulty = 'combat',
+    currentScenario = {},
+    commander = {},
     staffAllocation = { triage: 2, treatment: 2, transport: 2, totalPool: 6 }
   } = gameStateData;
 
-  const zonePlacements = metrics.zonePlacements || {};
+  const site = getCommanderSiteConfig(currentScenario.id);
+  const isTrain = difficulty === 'train';
+  const cmdPhase = commander.phase || 'SETUP';
+  const placements = commander.placements || {};
+  const methane = commander.methaneReport || {};
+  const relocCd = commander.relocateCooldownSec || 0;
+  const macroOpen = Boolean(commander.macroMapOpen);
+
   const triageQ = patients.filter((p) => !p.transported && p.status === 'unknown').length;
   const treatQ = patients.filter(
     (p) => !p.transported && !p.isStabilized && p.hp > 0 && (p.status === 'red' || p.status === 'yellow')
@@ -58,99 +77,233 @@ function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction,
     transport: { count: transportQ, label: `待運 ${transportQ}`, alert: transportQ >= 4 && staffAllocation.transport <= 1 }
   };
 
-  const handleFacilityBtn = (actionId) => {
-    if (actionId === 'action_request_als') {
-      gameState.requestMutualAidFleet();
-      return;
-    }
-    const def = expectedActionsData.find((a) => a.id === actionId);
-    if (!def) return;
-    if (def.requiresPlacement) {
-      const next = pendingAction?.id === def.id ? null : def;
-      setPendingAction(next);
-      if (next && onCollapseForPlacement) onCollapseForPlacement();
-    } else {
-      gameState.processActionChecklist(actionId);
-    }
-  };
-
-  const tacticalButtons = [
-    { id: 'action_icp', icon: Flag, label: 'ICP', hint: '冷區' },
-    { id: 'action_setup_treatment', icon: HeartPulse, label: '處置區', hint: '暖區' },
-    { id: 'action_setup_staging', icon: Truck, label: '集結區', hint: '冷區' },
-    { id: 'action_request_als', icon: Radio, label: '跨轄支援', cdKey: 'req_als' },
-    { id: 'action_hospital_comms', icon: PhoneCall, label: '醫院333', cdKey: 'hosp_comms' }
+  const facilityButtons = [
+    { key: 'icp', icon: Flag, label: 'ICP指揮站' },
+    { key: 'decon', icon: ShieldAlert, label: '除污站' },
+    { key: 'treatment', icon: HeartPulse, label: '處置區' },
+    { key: 'staging', icon: Truck, label: '集結區' }
   ];
 
-  const zoneTag = { hot: '熱區!', warm: '暖區', cold: '冷區' };
+  const handleSelectFacility = (fKey) => {
+    if (cmdPhase === 'OPS' && !macroOpen) {
+      gameState.toggleCommanderMacroMap(true);
+    }
+    setPendingFacility((prev) => (prev === fKey ? null : fKey));
+  };
 
+  // STAGE 1 (SETUP): 0 Patients, Macro Recon, CSCATTT Building Phase!
+  if (cmdPhase === 'SETUP') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+        {/* Compact 119 Site Briefing */}
+        <div
+          style={{
+            fontSize: '0.7rem',
+            lineHeight: 1.38,
+            color: 'var(--hud-text)',
+            backgroundColor: 'rgba(0,0,0,0.28)',
+            border: '1px solid var(--hud-border)',
+            borderRadius: '10px',
+            padding: '0.35rem 0.52rem'
+          }}
+        >
+          <strong style={{ color: '#7dd3fc' }}>📻 119 現場情資（{site.shortSite}）：</strong>
+          <span>{site.briefing119}</span>
+        </div>
+
+        {/* Row 1: Macro Facility Placement + METHANE Report */}
+        <div className="no-scrollbar" style={{ display: 'flex', gap: '0.3rem', overflowX: 'auto' }}>
+          {facilityButtons.map((btn) => {
+            const IconComp = btn.icon;
+            const rec = placements[btn.key];
+            const isPlacing = pendingFacility === btn.key;
+            let bg = 'rgba(255,255,255,0.1)';
+            let fg = 'var(--hud-text)';
+            let bd = 'var(--hud-border)';
+            if (isPlacing) {
+              bg = '#facc15';
+              fg = '#111827';
+              bd = '#fde047';
+            } else if (rec) {
+              if (isTrain && rec.danger) {
+                bg = 'rgba(220,38,38,0.34)';
+                fg = '#fca5a5';
+                bd = '#f87171';
+              } else {
+                bg = 'rgba(22,163,74,0.28)';
+                fg = '#86efac';
+                bd = '#4ade80';
+              }
+            }
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => handleSelectFacility(btn.key)}
+                className="ah-btn"
+                style={{
+                  flexShrink: 0,
+                  padding: '0.34rem 0.52rem',
+                  fontSize: '0.7rem',
+                  backgroundColor: bg,
+                  color: fg,
+                  border: `1px solid ${bd}`
+                }}
+              >
+                <IconComp size={12} />
+                <span>{rec ? `✓${btn.label}` : btn.label}</span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={onOpenMethane}
+            className="ah-btn"
+            style={{
+              flexShrink: 0,
+              padding: '0.34rem 0.56rem',
+              fontSize: '0.7rem',
+              backgroundColor: methane.submitted ? 'rgba(22,163,74,0.28)' : 'rgba(14,165,233,0.26)',
+              color: methane.submitted ? '#86efac' : '#7dd3fc',
+              border: `1px solid ${methane.submitted ? '#4ade80' : '#38bdf8'}`
+            }}
+          >
+            <Radio size={12} />
+            <span>{methane.submitted ? '✓METHANE初報' : 'METHANE初報'}</span>
+          </button>
+        </div>
+
+        {/* Row 2: Authorize Rescue Entry -> Transition to Stage 2 Live Ops */}
+        <button
+          type="button"
+          onClick={() => {
+            setPendingFacility(null);
+            gameState.launchCommanderRescue(false);
+          }}
+          className="ah-btn"
+          style={{
+            width: '100%',
+            minHeight: '40px',
+            backgroundColor: '#16a34a',
+            color: '#ffffff',
+            fontSize: '0.8rem',
+            fontWeight: 900,
+            boxShadow: '0 4px 14px rgba(22,163,74,0.38)'
+          }}
+        >
+          <Play size={14} />
+          <span>核准搜救進入熱區・啟動階段 2 救援運轉</span>
+        </button>
+      </div>
+    );
+  }
+
+  // STAGE 2 (OPS): Macro Relocation + Support Comms + Live 3-Section Manpower Allocation
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
-      {/* Row 1: ICS Facility Placement (Hot/Warm/Cold) & Cross-County / Hospital Support */}
-      <div className="no-scrollbar" style={{ display: 'flex', gap: '0.32rem', overflowX: 'auto' }}>
-        {tacticalButtons.map((btn) => {
-          const IconComp = btn.icon;
-          const zp = zonePlacements[btn.id];
-          const isOptimal = zp?.optimal;
-          const isDanger = zp?.dangerHot;
-          const done = Boolean(actionChecklist[btn.id]) && !btn.cdKey;
-          const cd = btn.cdKey ? skillsCooldown[btn.cdKey] || 0 : 0;
-          const isPlacing = pendingAction?.id === btn.id;
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+      <div className="no-scrollbar" style={{ display: 'flex', gap: '0.3rem', overflowX: 'auto' }}>
+        <button
+          type="button"
+          onClick={() => {
+            setPendingFacility(null);
+            gameState.toggleCommanderMacroMap();
+          }}
+          className="ah-btn"
+          style={{
+            flexShrink: 0,
+            padding: '0.34rem 0.54rem',
+            fontSize: '0.7rem',
+            backgroundColor: commander.windShifted && !macroOpen ? 'rgba(234,179,8,0.9)' : macroOpen ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
+            color: commander.windShifted && !macroOpen ? '#111827' : macroOpen ? 'var(--accent-fg)' : 'var(--hud-text)',
+            border: '1px solid var(--hud-border)'
+          }}
+        >
+          <MapIcon size={12} />
+          <span>{macroOpen ? '返回3D實戰' : commander.windShifted ? '⚠️巨觀圖/遷站' : '巨觀圖/遷站'}</span>
+        </button>
 
-          let bg = 'rgba(255,255,255,0.1)';
-          let fg = 'var(--hud-text)';
-          let border = 'var(--hud-border)';
-          if (isPlacing) {
-            bg = 'var(--color-yellow)';
-            fg = '#111827';
-            border = '#fde047';
-          } else if (isDanger) {
-            bg = 'rgba(220,38,38,0.34)';
-            fg = '#fca5a5';
-            border = '#f87171';
-          } else if (isOptimal || (done && !zp)) {
-            bg = 'rgba(22,163,74,0.28)';
-            fg = '#86efac';
-            border = '#4ade80';
-          } else if (zp) {
-            bg = 'rgba(234,179,8,0.25)';
-            fg = '#fde047';
-            border = '#facc15';
-          }
+        {macroOpen &&
+          facilityButtons.map((btn) => {
+            const IconComp = btn.icon;
+            const isPlacing = pendingFacility === btn.key;
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                disabled={relocCd > 0}
+                onClick={() => handleSelectFacility(btn.key)}
+                className="ah-btn"
+                style={{
+                  flexShrink: 0,
+                  padding: '0.34rem 0.48rem',
+                  fontSize: '0.68rem',
+                  backgroundColor: isPlacing ? '#facc15' : 'rgba(255,255,255,0.1)',
+                  color: isPlacing ? '#111827' : 'var(--hud-text)',
+                  border: '1px solid var(--hud-border)'
+                }}
+              >
+                <IconComp size={11} />
+                <span>{relocCd > 0 ? `${relocCd}s` : `遷${btn.label}`}</span>
+              </button>
+            );
+          })}
 
-          const btnLabel =
-            cd > 0
-              ? `${btn.label} ${cd}s`
-              : zp
-                ? `${isDanger ? '⚠️' : isOptimal ? '✓' : '△'}${btn.label}(${zoneTag[zp.zone] || ''})`
-                : btn.hint
-                  ? `${btn.label}→${btn.hint}`
-                  : btn.label;
+        <button
+          type="button"
+          onClick={onOpenMethane}
+          className="ah-btn"
+          style={{
+            flexShrink: 0,
+            padding: '0.34rem 0.5rem',
+            fontSize: '0.68rem',
+            backgroundColor: methane.submitted ? 'rgba(22,163,74,0.24)' : 'rgba(14,165,233,0.26)',
+            color: methane.submitted ? '#86efac' : '#7dd3fc',
+            border: `1px solid ${methane.submitted ? '#4ade80' : '#38bdf8'}`
+          }}
+        >
+          <Radio size={11} />
+          <span>{methane.submitted ? '✓初報' : 'METHANE'}</span>
+        </button>
 
-          return (
-            <button
-              key={btn.id}
-              type="button"
-              disabled={cd > 0}
-              onClick={() => handleFacilityBtn(btn.id)}
-              className="ah-btn"
-              style={{
-                flexShrink: 0,
-                padding: '0.34rem 0.52rem',
-                fontSize: '0.7rem',
-                backgroundColor: bg,
-                color: fg,
-                border: `1px solid ${border}`
-              }}
-            >
-              <IconComp size={12} />
-              <span>{btnLabel}</span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          disabled={(skillsCooldown.req_als || 0) > 0}
+          onClick={() => gameState.requestMutualAidFleet()}
+          className="ah-btn"
+          style={{
+            flexShrink: 0,
+            padding: '0.34rem 0.5rem',
+            fontSize: '0.68rem',
+            backgroundColor: 'rgba(255,255,255,0.1)',
+            color: 'var(--hud-text)',
+            border: '1px solid var(--hud-border)'
+          }}
+        >
+          <Ambulance size={11} />
+          <span>{(skillsCooldown.req_als || 0) > 0 ? `支援 ${skillsCooldown.req_als}s` : '跨轄支援'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={(skillsCooldown.hosp_comms || 0) > 0}
+          onClick={() => gameState.processActionChecklist('action_hospital_comms')}
+          className="ah-btn"
+          style={{
+            flexShrink: 0,
+            padding: '0.34rem 0.5rem',
+            fontSize: '0.68rem',
+            backgroundColor: 'rgba(255,255,255,0.1)',
+            color: 'var(--hud-text)',
+            border: '1px solid var(--hud-border)'
+          }}
+        >
+          <PhoneCall size={11} />
+          <span>{(skillsCooldown.hosp_comms || 0) > 0 ? `擴床 ${skillsCooldown.hosp_comms}s` : '醫院333'}</span>
+        </button>
       </div>
 
-      {/* Row 2: Live 3-Section Queue + Manpower Allocation */}
+      {/* Live 3-Section Queue + Manpower Allocation */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.32rem' }}>
         {['triage', 'treatment', 'transport'].map((gKey) => {
           const gCopy = copy.commander.groups[gKey];
@@ -221,7 +374,8 @@ export default function CommandCenterUI() {
   const { copy } = useSkin();
   const [gameStateData, setGameStateData] = useState(gameState.getState());
   const [selectedPatientId, setSelectedPatientId] = useState(null);
-  const [pendingAction, setPendingAction] = useState(null);
+  const [pendingFacility, setPendingFacility] = useState(null);
+  const [showMethaneModal, setShowMethaneModal] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [eventBanner, setEventBanner] = useState(null);
@@ -277,12 +431,16 @@ export default function CommandCenterUI() {
     setPanelOpen(true);
   };
 
-  const handle3DZonePlacement = (coords) => {
-    if (!pendingAction) return;
-    const zone = coords.zone || (coords.y < 34 ? 'hot' : coords.y < 74 ? 'warm' : 'cold');
-    const bonus = pendingAction.zoneRule?.[zone] || 150;
-    gameState.processActionChecklist(pendingAction.id, bonus, coords, zone);
-    setPendingAction(null);
+  const cmd = gameStateData.commander || {};
+  const isCmdMacroView =
+    playerRole === 'COMMANDER' && (cmd.phase === 'SETUP' || Boolean(cmd.macroMapOpen));
+  const isCmdSetup = playerRole === 'COMMANDER' && cmd.phase === 'SETUP';
+  const cmdSite = getCommanderSiteConfig(gameStateData.currentScenario?.id);
+  const isTrainDiff = gameStateData.difficulty === 'train';
+
+  const handleMacroFacilityPlace = (facilityKey, pt) => {
+    gameState.placeCommanderFacility(facilityKey, pt);
+    setPendingFacility(null);
     setPanelOpen(true);
   };
 
@@ -308,41 +466,59 @@ export default function CommandCenterUI() {
   const yellowUnstable = byZone.yellow.filter((p) => !p.isStabilized).length;
   const stabilizedTotal = patients.filter((p) => p.isStabilized || p.transported).length;
 
-  const cmdOptZones = Object.values(metrics.zonePlacements || {}).filter((z) => z.optimal).length;
+  const cmdPlacements = cmd.placements || {};
+  const cmdPlacedCount = ['icp', 'treatment', 'staging'].filter((k) => Boolean(cmdPlacements[k])).length;
   const cmdBottleneck =
-    byZone.unknown.length >= 4 && staffAlloc.triage <= 1
-      ? '⚠️ 熱區檢傷塞車'
-      : redUnstable + yellowUnstable >= 3 && staffAlloc.treatment <= 1
-        ? '⚠️ 處置區過載'
-        : activePatients.filter((p) => p.isStabilized || p.status === 'green').length >= 4 && staffAlloc.transport <= 1
-          ? '⚠️ 後送區塞車'
-          : null;
+    cmd.deconContaminationSec > 0
+      ? `☣️ 污染受阻 ${cmd.deconContaminationSec}s`
+      : byZone.unknown.length >= 4 && staffAlloc.triage <= 1
+        ? '⚠️ 熱區檢傷塞車'
+        : redUnstable + yellowUnstable >= 3 && staffAlloc.treatment <= 1
+          ? '⚠️ 處置區過載'
+          : activePatients.filter((p) => p.isStabilized || p.status === 'green').length >= 4 && staffAlloc.transport <= 1
+            ? '⚠️ 後送區塞車'
+            : null;
 
   const emtCapacityPct = Math.min(
     100,
     Math.round(((manpower.neededEmts || 0) / Math.max(1, manpower.onSceneEmts || 2)) * 100)
   );
 
+  const facilityLabelMap = {
+    icp: 'ICP 前進指揮站',
+    decon: '除污站（Decon）',
+    treatment: '醫療處置區',
+    staging: '車輛集結區'
+  };
+
   return (
     <div className="stage-fullscreen-root">
-      {/* Layer 1: Full-Bleed 100% 3D Hsinchu Diorama Canvas */}
+      {/* Layer 1: Full-Bleed Macro Aerial Map (Commander Stage 1 / Relocate) OR 3D Hsinchu Diorama */}
       <div className="stage-canvas-layer">
-        <Hsinchu3DStage
-          gameStateData={gameStateData}
-          selectedPatientId={selectedPatientId}
-          pendingAction={pendingAction}
-          onPatientSelect={(pid) => {
-            setSelectedPatientId(pid);
-            setPanelOpen(true);
-          }}
-          onMapZoneClick={pendingAction ? handle3DZonePlacement : null}
-          onMegaphoneClick={
-            playerRole === 'TRIAGE' || playerRole === 'COMMANDER'
-              ? () => gameState.processActionChecklist('action_megaphone')
-              : null
-          }
-          rightControlsTop={eventBanner ? 156 : 104}
-        />
+        {isCmdMacroView ? (
+          <CommanderMacroMap
+            gameStateData={gameStateData}
+            pendingFacility={pendingFacility}
+            onPlaceFacility={handleMacroFacilityPlace}
+            onSwitchTo3D={() => gameState.toggleCommanderMacroMap(false)}
+            rightControlsTop={eventBanner ? 156 : 104}
+          />
+        ) : (
+          <Hsinchu3DStage
+            gameStateData={gameStateData}
+            selectedPatientId={selectedPatientId}
+            onPatientSelect={(pid) => {
+              setSelectedPatientId(pid);
+              setPanelOpen(true);
+            }}
+            onMegaphoneClick={
+              playerRole === 'TRIAGE' || playerRole === 'COMMANDER'
+                ? () => gameState.processActionChecklist('action_megaphone')
+                : null
+            }
+            rightControlsTop={eventBanner ? 156 : 104}
+          />
+        )}
       </div>
 
       {/* Layer 2: Translucent Floating Mobile-First HUD Overlays */}
@@ -365,13 +541,24 @@ export default function CommandCenterUI() {
                 <span
                   className="ah-num"
                   style={{
-                    fontSize: '1.15rem',
+                    fontSize: '1.12rem',
                     fontWeight: 900,
                     lineHeight: 1,
-                    color: timeLeft <= 30 ? '#f87171' : 'var(--hud-text)'
+                    color:
+                      isCmdSetup
+                        ? cmd.setupTimeLeft !== null && cmd.setupTimeLeft <= 12
+                          ? '#f87171'
+                          : '#fde047'
+                        : timeLeft <= 30
+                          ? '#f87171'
+                          : 'var(--hud-text)'
                   }}
                 >
-                  {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}
+                  {isCmdSetup
+                    ? cmd.setupTimeLeft !== null
+                      ? `建置 ${cmd.setupTimeLeft}s`
+                      : `建置 ${cmd.setupElapsedSec || 0}s`
+                    : `${Math.floor(timeLeft / 60)}:${(timeLeft % 60).toString().padStart(2, '0')}`}
                 </span>
 
                 {/* Role-Tailored Compact Live KPI Strip (Instead of Transport-only Ambulance Bar!) */}
@@ -416,12 +603,14 @@ export default function CommandCenterUI() {
 
                   {playerRole === 'COMMANDER' && (
                     <>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: cmdOptZones >= 3 ? '#86efac' : '#fde047', whiteSpace: 'nowrap' }}>
-                        ICS設站 {cmdOptZones}/3
-                      </span>
                       <span className="ah-num" style={{ fontSize: '0.7rem', fontWeight: 900, color: '#7dd3fc', whiteSpace: 'nowrap' }}>
-                        待檢{byZone.unknown.length}・待穩{redUnstable + yellowUnstable}
+                        {isCmdSetup ? cmdSite.shortSite : `已設 ${cmdPlacedCount}/3`}
                       </span>
+                      {!isCmdSetup && (
+                        <span className="ah-num" style={{ fontSize: '0.68rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+                          💨{getWindCompassLabel(cmd.currentWindDeg ?? 45)}
+                        </span>
+                      )}
                     </>
                   )}
 
@@ -580,7 +769,30 @@ export default function CommandCenterUI() {
               </div>
             )}
 
-            {playerRole === 'COMMANDER' && (
+            {playerRole === 'COMMANDER' && isCmdSetup && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', fontSize: '0.66rem', fontWeight: 800 }}>
+                {isTrainDiff ? (
+                  <div className="no-scrollbar" style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', overflowX: 'auto' }}>
+                    <span style={{ color: cmdPlacements.icp ? '#4ade80' : '#fde047' }}>{cmdPlacements.icp ? '✓' : '1.'}C指揮</span>
+                    <span style={{ color: cmd.methaneReport?.submitted ? '#4ade80' : 'var(--hud-text-dim)' }}>{cmd.methaneReport?.submitted ? '✓' : '2.'}C初報</span>
+                    {cmdSite.requiresDecon && (
+                      <span style={{ color: cmdPlacements.decon ? '#4ade80' : '#fb923c' }}>{cmdPlacements.decon ? '✓' : '3.'}S除污</span>
+                    )}
+                    <span style={{ color: cmdPlacements.treatment ? '#4ade80' : 'var(--hud-text-dim)' }}>{cmdPlacements.treatment ? '✓' : '4.'}T處置</span>
+                    <span style={{ color: cmdPlacements.staging ? '#4ade80' : 'var(--hud-text-dim)' }}>{cmdPlacements.staging ? '✓' : '5.'}T集結</span>
+                  </div>
+                ) : (
+                  <span style={{ color: 'var(--hud-text-dim)' }}>
+                    階段 1 到場偵查（0 傷患）— 判讀風向與地形後自主設站與初報
+                  </span>
+                )}
+                <span className="ah-num" style={{ color: '#7dd3fc', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {cmd.weatherPreset?.label || ''}
+                </span>
+              </div>
+            )}
+
+            {playerRole === 'COMMANDER' && !isCmdSetup && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
                 <span className="ah-num" style={{ color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
                   人力 檢<strong style={{ color: 'var(--hud-text)' }}>{staffAlloc.triage}</strong>/處<strong style={{ color: 'var(--hud-text)' }}>{staffAlloc.treatment}</strong>/運<strong style={{ color: 'var(--hud-text)' }}>{staffAlloc.transport}</strong>
@@ -588,10 +800,10 @@ export default function CommandCenterUI() {
                 <div style={{ flex: 1, height: '6px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
                   <div
                     style={{
-                      width: `${Math.max(12, Math.round((cmdOptZones / 3) * 100))}%`,
+                      width: `${Math.max(12, Math.round((cmdPlacedCount / 3) * 100))}%`,
                       height: '100%',
                       borderRadius: '999px',
-                      backgroundColor: cmdBottleneck ? '#ef4444' : cmdOptZones >= 3 ? '#4ade80' : '#facc15',
+                      backgroundColor: cmdBottleneck ? '#ef4444' : cmdPlacedCount >= 3 ? '#4ade80' : '#facc15',
                       transition: 'width 0.25s ease'
                     }}
                   />
@@ -674,12 +886,12 @@ export default function CommandCenterUI() {
           )}
 
           {/* Facility Placement Hint Pill */}
-          {pendingAction && (
+          {pendingFacility && (
             <div
               className="hud-interactive anim-slide-up"
               style={{
                 alignSelf: 'center',
-                backgroundColor: 'rgba(234,179,8,0.92)',
+                backgroundColor: 'rgba(234,179,8,0.94)',
                 color: '#111827',
                 borderRadius: '999px',
                 padding: '0.32rem 0.8rem',
@@ -692,11 +904,11 @@ export default function CommandCenterUI() {
               }}
             >
               <span>
-                📍 請點 3D【{pendingAction.id === 'action_setup_treatment' ? '黃色暖區' : '藍色冷區'}】設置【{(copy.actions[pendingAction.id] || pendingAction).title}】
+                📍 請直接點擊俯視地圖設置【{facilityLabelMap[pendingFacility] || pendingFacility}】
               </span>
               <button
                 type="button"
-                onClick={() => setPendingAction(null)}
+                onClick={() => setPendingFacility(null)}
                 style={{ border: 'none', background: 'rgba(0,0,0,0.16)', borderRadius: '999px', padding: '2px 5px', cursor: 'pointer', fontWeight: 900 }}
               >
                 取消
@@ -741,15 +953,16 @@ export default function CommandCenterUI() {
               {playerRole === 'COMMANDER' && (
                 <CommanderControlsDock
                   gameStateData={gameStateData}
-                  pendingAction={pendingAction}
-                  setPendingAction={setPendingAction}
-                  onCollapseForPlacement={() => setPanelOpen(false)}
+                  pendingFacility={pendingFacility}
+                  setPendingFacility={setPendingFacility}
+                  onOpenMethane={() => setShowMethaneModal(true)}
                 />
               )}
             </div>
           )}
 
-          {/* Persistent Ultra-Compact Bottom Translucent Color Quick-Select Bar (Like Reference!) */}
+          {/* Persistent Ultra-Compact Bottom Translucent Color Quick-Select Bar (Hidden in Commander Stage 1 where 0 patients exist!) */}
+          {!isCmdSetup && (
           <div
             className="ah-hud-glass hud-interactive"
             style={{
@@ -844,8 +1057,18 @@ export default function CommandCenterUI() {
               {panelOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
             </button>
           </div>
+          )}
         </div>
       </div>
+
+      {/* Commander 119 METHANE Initial Report Modal */}
+      {showMethaneModal && (
+        <MethaneReportModal
+          gameStateData={gameStateData}
+          onSubmit={(payload) => gameState.submitMethaneReport(payload)}
+          onClose={() => setShowMethaneModal(false)}
+        />
+      )}
 
       {/* Commander Crisis Decision Modal */}
       {activeCrisis && (

@@ -602,20 +602,24 @@ export default function AfterActionReportUI({ gameStateData }) {
       ];
     }
     if (playerRole === 'COMMANDER') {
-      const zp = metrics.zonePlacements || {};
-      const optZones = ['action_icp', 'action_setup_treatment', 'action_setup_staging'].filter((k) => zp[k]?.optimal).length;
+      const cmd = state.commander || {};
+      const pl = cmd.placements || {};
+      const safeStations = ['icp', 'treatment', 'staging'].filter((k) => pl[k] && !pl[k].danger).length;
       const totSec = Math.max(1, (metrics.bottleneckSec || 0) + (metrics.balancedSec || 0));
       const balPct = Math.round(((metrics.balancedSec || 0) / totSec) * 100);
-      const safeC = metrics.crisesSafeChoices || 0;
-      const totC = safeC + (metrics.crisesRiskyChoices || 0);
+      const cfList = evalData.criticalFails || cmd.criticalFails || [];
       return [
-        { label: 'ICS 最佳分區設站', val: `${optZones} / 3 站`, color: optZones >= 3 ? 'var(--color-green)' : '#f59e0b' },
-        { label: '三區無瓶頸比例', val: `${balPct}%`, color: balPct >= 75 ? 'var(--color-green)' : '#f59e0b' },
-        { label: '安全危機決策', val: totC > 0 ? `${safeC} / ${totC}` : '無事件', color: safeC === totC ? 'var(--color-green)' : 'var(--color-red)' },
+        { label: '上風安全設站', val: `${safeStations} / 3 站`, color: safeStations >= 3 ? 'var(--color-green)' : '#f59e0b' },
         {
-          label: '可避免死亡',
-          val: `${metrics.avoidableDeaths || 0} 人`,
-          color: (metrics.avoidableDeaths || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)'
+          label: 'METHANE 初報',
+          val: cmd.methaneReport?.submitted ? (cmd.methaneReport.accurateHazard ? '✓ 精準' : '△ 已報') : '✗ 未報',
+          color: cmd.methaneReport?.submitted ? 'var(--color-green)' : 'var(--color-red)'
+        },
+        { label: '三區無瓶頸比例', val: `${balPct}%`, color: balPct >= 75 ? 'var(--color-green)' : '#f59e0b' },
+        {
+          label: 'Critical Fail',
+          val: cfList.length === 0 ? '0 項通過' : `${cfList.length} 項觸發`,
+          color: cfList.length === 0 ? 'var(--color-green)' : 'var(--color-red)'
         }
       ];
     }
@@ -1145,34 +1149,89 @@ export default function AfterActionReportUI({ gameStateData }) {
             ))}
           </div>
 
-          {/* Role-Specific Clinical Breakdown Chips */}
+          {/* Commander CSCATTT x CCIO + Critical Fail Verdict Breakdown */}
           {playerRole === 'COMMANDER' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem', marginTop: '0.2rem' }}>
-              {[
-                { id: 'action_icp', name: '前進指揮站 ICP', opt: '冷區' },
-                { id: 'action_setup_treatment', name: '傷患處置區', opt: '暖區' },
-                { id: 'action_setup_staging', name: '車輛集結區', opt: '冷區' }
-              ].map((item) => {
-                const rec = (metrics.zonePlacements || {})[item.id];
-                const zName = rec ? ({ hot: '熱區(危險)', warm: '暖區', cold: '冷區' }[rec.zone] || rec.zone) : '未設立';
-                const statusClr = !rec ? '#94a3b8' : rec.optimal ? '#22c55e' : rec.dangerHot ? '#ef4444' : '#f59e0b';
-                return (
-                  <div
-                    key={item.id}
-                    style={{
-                      padding: '0.45rem',
-                      borderRadius: 'var(--radius-btn)',
-                      backgroundColor: 'var(--bg-surface)',
-                      border: `1px solid ${statusClr}`,
-                      textAlign: 'center'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-dim)' }}>{item.name}</div>
-                    <div style={{ fontSize: '0.76rem', fontWeight: 900, color: statusClr, marginTop: '2px' }}>{zName}</div>
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>標準：{item.opt}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.2rem' }}>
+              {(evalData.criticalFails || []).length > 0 && (
+                <div
+                  style={{
+                    padding: '0.7rem 0.78rem',
+                    borderRadius: 'var(--radius-btn)',
+                    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+                    border: '1.5px solid #ef4444',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.35rem'
+                  }}
+                >
+                  <div style={{ fontSize: '0.82rem', fontWeight: 900, color: '#f87171' }}>
+                    ⛔ Critical Fail 重大指揮失誤裁決
+                    {evalData.criticalFailLocked ? '（本局最高等第鎖定 C 級）' : '（已納入檢討）'}
                   </div>
-                );
-              })}
+                  {(evalData.criticalFails || []).map((cf, i) => (
+                    <div key={`${cf.code}-${i}`} style={{ fontSize: '0.75rem', lineHeight: 1.45, color: 'var(--text-main)' }}>
+                      <strong style={{ color: cf.mitigated ? '#fde047' : '#fca5a5' }}>
+                        [{cf.code}・{cf.time}] {cf.title}
+                      </strong>
+                      ：{cf.desc}
+                      {cf.mitigated && <span style={{ color: '#4ade80', fontWeight: 800 }}>（✓ 階段 2 已補救）</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* CCIO 4-Pillar Score Cards */}
+              {Array.isArray(evalData.ccioScores) && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem' }}>
+                  {evalData.ccioScores.map((c) => (
+                    <div
+                      key={c.key}
+                      style={{
+                        padding: '0.48rem 0.6rem',
+                        borderRadius: 'var(--radius-btn)',
+                        backgroundColor: 'var(--bg-surface)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: '0.74rem',
+                        fontWeight: 800
+                      }}
+                    >
+                      <span style={{ color: 'var(--text-dim)' }}>{c.label}</span>
+                      <span className="ah-num" style={{ color: c.val >= 80 ? '#22c55e' : c.val >= 65 ? '#38bdf8' : '#ef4444', fontWeight: 900 }}>
+                        {c.val} 分
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* CSCATTT 7-Step Structured Checklist */}
+              {Array.isArray(evalData.cscatttItems) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 900, color: 'var(--accent)' }}>
+                    📋 CSCATTT 七大指揮標準流程檢核
+                  </div>
+                  {evalData.cscatttItems.map((it, idx) => (
+                    <div
+                      key={`${it.code}-${idx}`}
+                      style={{
+                        padding: '0.48rem 0.62rem',
+                        borderRadius: 'var(--radius-btn)',
+                        backgroundColor: 'var(--bg-surface)',
+                        borderLeft: `3.5px solid ${it.ok ? '#22c55e' : '#ef4444'}`,
+                        fontSize: '0.74rem',
+                        lineHeight: 1.42
+                      }}
+                    >
+                      <strong style={{ color: it.ok ? '#4ade80' : '#fca5a5' }}>
+                        {it.ok ? '✓' : '✗'} [{it.code}] {it.name}：
+                      </strong>
+                      <span style={{ color: 'var(--text-main)' }}>{it.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

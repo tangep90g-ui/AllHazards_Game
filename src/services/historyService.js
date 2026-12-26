@@ -234,76 +234,207 @@ export const HistoryService = {
         coaching.push('精準運用 ALS/BLS 分級照護並主動攔截黃區惡化／潛伏紅傷，醫療處置區運作極為出色！');
       }
     } else if (role === 'COMMANDER') {
-      // 1. ICS 熱/暖/冷三區設站精準度
-      const zp = metrics.zonePlacements || {};
-      const requiredIds = ['action_icp', 'action_setup_treatment', 'action_setup_staging'];
-      let zoneScore = 20;
-      let hotViolations = 0;
-      let optimalCount = 0;
-      requiredIds.forEach((id) => {
-        const rec = zp[id];
-        if (!rec) return;
-        if (rec.optimal) {
-          zoneScore += 27;
-          optimalCount += 1;
-        } else if (rec.dangerHot) {
-          zoneScore -= 15;
-          hotViolations += 1;
-        } else {
-          zoneScore += 14;
-        }
-      });
-      dimTriage = clamp(zoneScore, 10, 100);
+      const cmd = state.commander || {};
+      const placements = cmd.placements || {};
+      const methane = cmd.methaneReport || {};
+      const order = cmd.actionOrder || [];
+      const criticalFails = cmd.criticalFails || [];
+      const isHazmat = (state.currentScenario?.id || '') === 'scenario_chemical';
 
-      // 2. 三區瓶頸人力調控
+      // Check CSCATTT sequence: ICP & METHANE ideally before launch_rescue
+      const launchIdx = order.indexOf('launch_rescue');
+      const icpBeforeLaunch = order.includes('icp') && (launchIdx === -1 || order.indexOf('icp') < launchIdx);
+      const methaneBeforeLaunch = order.includes('methane') && (launchIdx === -1 || order.indexOf('methane') < launchIdx);
+
+      // 1. Command & ICS Zoning (dimTriage)
+      let cmdScore = 25;
+      if (placements.icp) cmdScore += placements.icp.optimal ? 28 : placements.icp.danger ? -15 : 16;
+      if (placements.treatment) cmdScore += placements.treatment.optimal ? 22 : placements.treatment.danger ? -15 : 12;
+      if (placements.staging) cmdScore += placements.staging.optimal ? 15 : placements.staging.danger ? -10 : 8;
+      if (icpBeforeLaunch) cmdScore += 10;
+      if (isHazmat) {
+        cmdScore += placements.decon && !placements.decon.danger ? 12 : -18;
+      }
+      dimTriage = clamp(cmdScore, 10, 100);
+
+      // 2. Operations & Bottleneck Balancing (dimTreatment)
       const totalSampleSec = Math.max(1, (metrics.bottleneckSec || 0) + (metrics.balancedSec || 0));
       const balanceRatio = (metrics.balancedSec || 0) / totalSampleSec;
       const adjustBonus = Math.min(12, (metrics.staffAdjustCount || 0) * 3);
-      dimTreatment = clamp(balanceRatio * 90 + adjustBonus, 15, 100);
+      const relocBonus = Math.min(12, (cmd.relocationCount || 0) * 8);
+      dimTreatment = clamp(balanceRatio * 84 + adjustBonus + relocBonus, 15, 100);
 
-      // 3. 危機決策安全優先
+      // 3. Safety & Crisis Leadership (dimEvacuation)
       const safeC = metrics.crisesSafeChoices || 0;
       const riskyC = metrics.crisesRiskyChoices || 0;
       const totalC = safeC + riskyC;
-      dimEvacuation =
-        totalC > 0 ? clamp((safeC / totalC) * 100 - riskyC * 18, 10, 100) : 85;
+      const safetyViolations =
+        (placements.icp?.danger ? 1 : 0) +
+        (placements.treatment?.danger ? 1 : 0) +
+        (isHazmat && (!placements.decon || placements.decon.danger) ? 1 : 0);
+      dimEvacuation = clamp(
+        (totalC > 0 ? (safeC / totalC) * 95 : 92) - riskyC * 22 - safetyViolations * 22,
+        10,
+        100
+      );
 
-      // 4. 跨轄支援 & 責任醫院 333 聯防
-      let resScore = 45;
-      if ((metrics.mutualAidCalled || 0) > 0) resScore += 25;
-      if ((metrics.hospitalCommsCalled || 0) > 0) resScore += 25;
-      if ((metrics.megaphoneEvacCount || 0) > 0) resScore += 8;
-      dimResource = clamp(resScore - overloads * 12, 15, 100);
+      // 4. Information, METHANE & Resource Mobilization (dimResource)
+      let infoScore = 22;
+      if (methane.submitted) infoScore += 28;
+      if (methane.accurateHazard) infoScore += 15;
+      if (methane.accurateScale) infoScore += 10;
+      if (methane.hospital333 || (metrics.hospitalCommsCalled || 0) > 0) infoScore += 15;
+      if (methane.mutualAidPreAlert || (metrics.mutualAidCalled || 0) > 0) infoScore += 12;
+      if (methaneBeforeLaunch) infoScore += 6;
+      if (!methane.submitted) infoScore = Math.min(40, infoScore);
+      dimResource = clamp(infoScore - overloads * 10, 10, 100);
 
-      // 5. 全域零死與整體疏散
+      // 5. Global Survival & Evacuation (dimSurvival)
       const evacRatio = Math.min(1, evacuated / liveInitial);
       dimSurvival = clamp(evacRatio * 40 + 60 - deaths * 28, 0, 100);
 
-      mastery = Math.round(
-        dimTriage * 0.25 +
-          dimTreatment * 0.24 +
-          dimEvacuation * 0.18 +
-          dimResource * 0.15 +
-          dimSurvival * 0.18
+      const mitigatedCount = criticalFails.filter((cf) => cf.mitigated).length;
+      const unmitigatedCFs = criticalFails.filter((cf) => !cf.mitigated);
+      const cfPenalty = mitigatedCount * 8 + unmitigatedCFs.length * 14;
+
+      mastery = clamp(
+        dimTriage * 0.24 +
+          dimTreatment * 0.20 +
+          dimEvacuation * 0.22 +
+          dimResource * 0.18 +
+          dimSurvival * 0.16 -
+          cfPenalty * 0.4,
+        10,
+        100
       );
 
-      if (hotViolations > 0) {
-        coaching.push(`有 ${hotViolations} 項指揮／醫療設施誤設於「紅區熱區」！ICS 鐵律：ICP 與車輛集結區必設於冷區安全上風處，處置區設於暖區緩衝帶。`);
-      } else if (optimalCount < 3) {
-        coaching.push(`目前完成 ${optimalCount}/3 項最佳分區設站（ICP 冷區、處置區暖區、集結區冷區），抵達現場前 30 秒應優先完成三站佈局！`);
+      // Build CSCATTT 7-Item Checklist + CCIO 4-Pillar Mapping for AAR
+      const cscatttItems = [
+        {
+          code: 'C',
+          name: 'Command 指揮建立',
+          ok: Boolean(placements.icp && !placements.icp.danger && icpBeforeLaunch),
+          detail: !placements.icp
+            ? '未設立前進指揮站（ICP）。'
+            : placements.icp.danger
+              ? `ICP 設於危險區（${placements.icp.reason}）。`
+              : icpBeforeLaunch
+                ? `核准搜救前完成上風 ICP 建立（${placements.icp.reason}）。`
+                : '雖已設 ICP，但順序晚於放行搜救。'
+        },
+        {
+          code: 'S',
+          name: 'Safety 安全隔離與除污',
+          ok: safetyViolations === 0 && riskyC === 0,
+          detail:
+            safetyViolations > 0
+              ? `存在 ${safetyViolations} 項安全隔離／除污缺失（下風處設站或化災未設除污站）。`
+              : riskyC > 0
+                ? `突發危機曾選冒進決策 ${riskyC} 次。`
+                : '全站點維持上風安全隔離且危機決策堅守安全第一！'
+        },
+        {
+          code: 'C',
+          name: 'Comms 通訊（METHANE）',
+          ok: Boolean(methane.submitted && methane.accurateHazard && methane.hospital333),
+          detail: !methane.submitted
+            ? '未向 119 發送 METHANE 初報（觸發 CF-4 資訊斷鏈）。'
+            : `已發送初報（危害判定${methane.accurateHazard ? '正確' : '有誤'}・333醫院動員${methane.hospital333 ? '已啟動' : '未啟動'}）。`
+        },
+        {
+          code: 'A',
+          name: 'Assessment 規模與資源評估',
+          ok: Boolean(methane.accurateScale && (methane.mutualAidPreAlert || (metrics.mutualAidCalled || 0) > 0)),
+          detail: `MCI 傷患規模評估${methane.accurateScale ? '正確' : '偏低/未報'}；跨轄救護支援${methane.mutualAidPreAlert || (metrics.mutualAidCalled || 0) > 0 ? '已提前啟動' : '未啟動'}。`
+        },
+        {
+          code: 'T',
+          name: 'Triage 檢傷推進',
+          ok: (metrics.bottleneckSec || 0) < 20,
+          detail: `檢傷與三區無瓶頸比例 ${Math.round(balanceRatio * 100)}%，動態調兵 ${metrics.staffAdjustCount || 0} 次。`
+        },
+        {
+          code: 'T',
+          name: 'Treatment 醫療處置區配置',
+          ok: Boolean(placements.treatment && !placements.treatment.danger),
+          detail: !placements.treatment
+            ? '未設立醫療處置區。'
+            : placements.treatment.reason
+        },
+        {
+          code: 'T',
+          name: 'Transport 集結與後送成效',
+          ok: Boolean(placements.staging && !placements.staging.danger && deaths === 0),
+          detail: `${placements.staging ? placements.staging.reason : '未設車輛集結區'}；完成後送 ${evacuated} 人、可避免死亡 ${deaths} 人。`
+        }
+      ];
+
+      const ccioScores = [
+        { key: 'Command', label: 'Command 指揮', val: clamp(dimTriage * 0.7 + (icpBeforeLaunch ? 30 : 10), 10, 100) },
+        { key: 'Control', label: 'Control 安全管制', val: dimEvacuation },
+        { key: 'Information', label: 'Information 情資通訊', val: dimResource },
+        { key: 'Operations', label: 'Operations 運作調度', val: clamp((dimTreatment + dimSurvival) / 2, 10, 100) }
+      ];
+
+      // Critical Fail Grade Cap rules by difficulty
+      const diff = state.difficulty || 'combat';
+      const criticalFailLocked =
+        (diff === 'nightmare' && criticalFails.length > 0) ||
+        (diff === 'combat' && unmitigatedCFs.length > 0);
+
+      if (criticalFails.length > 0) {
+        criticalFails.forEach((cf) => {
+          coaching.push(`${cf.code} ${cf.title}：${cf.desc}${cf.mitigated ? '（✓ 已於階段 2 補救）' : ''}`);
+        });
       }
       if ((metrics.bottleneckSec || 0) >= 20) {
-        coaching.push(`現場出現 ${metrics.bottleneckSec} 秒單區瓶頸塞車，指揮官應隨時觀察 3D 三區負載並動態將人力從閒置組調往積壓組。`);
-      }
-      if (riskyC > 0) {
-        coaching.push(`危機事件中曾選擇冒進搶救 ${riskyC} 次，指揮官第一天職是「確保救援隊員零二次傷亡」，安全永遠優先於速度。`);
-      }
-      if ((metrics.hospitalCommsCalled || 0) === 0 || (metrics.mutualAidCalled || 0) === 0) {
-        coaching.push('建議提早啟動「跨轄救護車支援（竹縣／苗栗）」與「責任醫院 333 動員擴床」，預留系統緩衝能量。');
+        coaching.push(`現場出現 ${metrics.bottleneckSec} 秒單區瓶頸塞車，須隨現場積壓動態重配檢傷／處置／後送人力。`);
       }
       if (coaching.length === 0) {
-        coaching.push('熱暖冷三區佈局精準、人力動態調度無瓶頸且堅守安全原則，具備極佳 ICS 現場指揮官素養！');
+        coaching.push('依 CSCATTT 順序完成巨觀安全佈局、METHANE 初報與階段 2 動態調度，零 Critical Fail，展現高水準 ICS 指揮素養！');
       }
+
+      const rawGrade = mastery >= 90 ? 'S' : mastery >= 80 ? 'A' : mastery >= 68 ? 'B' : 'C';
+      const grade = criticalFailLocked ? 'C' : rawGrade;
+      const roleAxes = (ROLE_RUBRIC_AXES[role] || ROLE_RUBRIC_AXES.COMMANDER).map((ax) => ({
+        ...ax,
+        val:
+          ax.key === 'triage'
+            ? dimTriage
+            : ax.key === 'treatment'
+              ? dimTreatment
+              : ax.key === 'evacuation'
+                ? dimEvacuation
+                : ax.key === 'resource'
+                  ? dimResource
+                  : dimSurvival
+      }));
+
+      return {
+        role,
+        mastery: criticalFailLocked ? Math.min(64, mastery) : mastery,
+        grade,
+        criticalFails,
+        criticalFailLocked,
+        cscatttItems,
+        ccioScores,
+        accuracyPct: Math.round(rawAcc),
+        undertriagedCount: undertriaged,
+        overtriagedCount: overtriaged,
+        evacuatedCount: evacuated,
+        avoidableDeaths: deaths,
+        firstRedTransportSec: firstRedSec ?? null,
+        hospitalOverloads: overloads,
+        coaching,
+        roleAxes,
+        dimensions: {
+          triage: dimTriage,
+          treatment: dimTreatment,
+          evacuation: dimEvacuation,
+          resource: dimResource,
+          survival: dimSurvival
+        }
+      };
     } else {
       // TRANSPORT Officer (車走人走耦合、紅傷優先序、重度責任醫院分流)
       const evacRatio = Math.min(1, evacuated / liveInitial);
