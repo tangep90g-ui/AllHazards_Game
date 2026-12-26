@@ -19,12 +19,12 @@ const SHARED_ENV_KEYS = [
   'tarp',
   'train_coach',
   'tree',
-  'triage_tent',
-  'human_firefighter'
+  'triage_tent'
 ];
 
 const CLAY_MODEL_KEYS = [
   ...SHARED_ENV_KEYS,
+  'human_firefighter',
   'human_emt_kneel',
   'human_supine',
   'human_sitting'
@@ -36,6 +36,11 @@ const REALISTIC_MODEL_KEYS = [
   'stretcher',
   'traffic_cone',
   'rubble_pile',
+  'hazmat_cluster',
+  'sedan_car',
+  'body_sheet',
+  'zone_flag',
+  'firefighter_rigged',
   'patient_rigged',
   'patient_female',
   'patient_elderly',
@@ -220,6 +225,7 @@ function createRiggedActor(templateScene, clips = [], initialClip = 'Idle', opts
     // Stagger phase slightly so crowds don't breathe/step in eerie robot lockstep
     act.time = Math.random() * Math.max(0.1, act.getClip().duration);
     currentClip = initialClip;
+    mixer.update(0); // Evaluate initial pose immediately on frame 0 (ZERO rest A-pose flash!)
   }
 
   return {
@@ -642,14 +648,30 @@ function buildBlenderTriagePad(kit, cfg, isClay, pbr) {
   // Subtle AO shadow rim under the tarp
   group.add(createContactShadow(6.55, 5.55, isClay ? 0.25 : 0.42));
 
-  // Colored zone flag mounted cleanly on the North-West Blender flagpole
-  const flag = new THREE.Mesh(
-    new THREE.BoxGeometry(0.84, 0.44, 0.05),
-    new THREE.MeshStandardMaterial({ color: cfg.archHex, roughness: isClay ? 0.78 : 0.6 })
-  );
-  flag.position.set(-2.92, 1.82, -2.15);
-  flag.castShadow = true;
-  group.add(flag);
+  // Colored 3D Waving Zone Flag mounted cleanly on the North-West Blender flagpole!
+  if (!isClay && kit.zone_flag) {
+    const flag = cloneModel(kit.zone_flag);
+    flag.traverse((ch) => {
+      if (ch.isMesh) {
+        ch.material = new THREE.MeshStandardMaterial({
+          color: cfg.archHex,
+          roughness: 0.65,
+          side: THREE.DoubleSide
+        });
+        ch.castShadow = true;
+      }
+    });
+    flag.position.set(-3.32, 1.82, -2.15);
+    group.add(flag);
+  } else {
+    const flag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.84, 0.44, 0.05),
+      new THREE.MeshStandardMaterial({ color: cfg.archHex, roughness: isClay ? 0.78 : 0.6 })
+    );
+    flag.position.set(-2.92, 1.82, -2.15);
+    flag.castShadow = true;
+    group.add(flag);
+  }
 
   return group;
 }
@@ -791,17 +813,62 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
     scene.add(sc);
   });
 
-  // Standing Blender Firefighters with Yellow Spineboards
-  [
-    [-8.8, -5.8, 0.35],
-    [-7.3, -6.1, 0.2]
-  ].forEach(([fx, fz, fy]) => {
-    const ff = cloneModel(kit.human_firefighter);
-    ff.position.set(fx, 0.04, fz);
-    ff.rotation.y = fy;
-    ff.add(createContactShadow(1.1, 1.1, 0.5));
-    scene.add(ff);
-  });
+  // Animated Rigged Taiwan Firefighters guarding Hot Zone Perimeter (NO frozen wax statues!)
+  if (!isClay && kit.firefighter_rigged) {
+    const ffClips = kit._anims?.firefighter_rigged || [];
+    const ffGuard = createRiggedActor(kit.firefighter_rigged, ffClips, 'Idle');
+    ffGuard.model.position.set(-8.9, 0.02, -5.8);
+    ffGuard.model.rotation.y = 0.45;
+    ffGuard.model.add(createContactShadow(1.05, 1.05, 0.5));
+    scene.add(ffGuard.model);
+    ambientActors.push(ffGuard);
+
+    // Patrolling Firefighter walking a realistic short perimeter beat near the hot zone cordon!
+    const ffPatrol = createRiggedActor(kit.firefighter_rigged, ffClips, 'Walk');
+    ffPatrol.model.position.set(-6.8, 0.02, -6.5);
+    ffPatrol.model.add(createContactShadow(1.05, 1.05, 0.5));
+    ffPatrol.patrol = { xMin: -8.2, xMax: -4.4, z: -6.5, dir: 1, pause: 0 };
+    scene.add(ffPatrol.model);
+    ambientActors.push(ffPatrol);
+  } else {
+    [
+      [-8.8, -5.8, 0.35],
+      [-7.3, -6.1, 0.2]
+    ].forEach(([fx, fz, fy]) => {
+      const ff = cloneModel(kit.human_firefighter);
+      ff.position.set(fx, 0.04, fz);
+      ff.rotation.y = fy;
+      ff.add(createContactShadow(1.1, 1.1, 0.5));
+      scene.add(ff);
+    });
+  }
+}
+
+// Reusable Yellow/Black Taiwan Hazard Cordon Tape Texture
+let sharedHazardTapeTex = null;
+function getHazardTapeTexture() {
+  if (sharedHazardTapeTex) return sharedHazardTapeTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 32;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 256, 32);
+  ctx.fillStyle = '#111827';
+  for (let x = -32; x < 288; x += 48) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 22, 0);
+    ctx.lineTo(x + 6, 32);
+    ctx.lineTo(x - 16, 32);
+    ctx.closePath();
+    ctx.fill();
+  }
+  sharedHazardTapeTex = new THREE.CanvasTexture(c);
+  sharedHazardTapeTex.wrapS = THREE.RepeatWrapping;
+  sharedHazardTapeTex.repeat.set(16, 1);
+  sharedHazardTapeTex.colorSpace = THREE.SRGBColorSpace;
+  return sharedHazardTapeTex;
 }
 
 function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
@@ -814,65 +881,165 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
   });
 
   if (scenarioId === 'scenario_train') {
-    const ballast = new THREE.Mesh(new THREE.BoxGeometry(22, 0.32, 3.8), concreteMat);
-    ballast.position.y = 0.16;
+    // Realistic weathered rail bed + twin steel rails + derailed transit coaches + concrete rubble!
+    const ballast = new THREE.Mesh(new THREE.BoxGeometry(22, 0.24, 4.0), concreteMat);
+    ballast.position.y = 0.12;
     ballast.receiveShadow = true;
     g.add(ballast);
 
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.85 });
+    [-0.72, 0.72].forEach((rz) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(22, 0.12, 0.1), railMat);
+      rail.position.set(0, 0.28, rz);
+      g.add(rail);
+    });
+
     [
-      [-4.1, 1.38, -0.26, 0.18],
-      [4.2, -1.72, 0.22, -0.16]
+      [-4.1, 1.38, -0.22, 0.14],
+      [4.2, -1.72, 0.18, -0.14]
     ].forEach(([cx, ry, rz, rx]) => {
       const car = cloneModel(kit.train_coach);
       car.position.set(cx, 0.15, 0);
       car.rotation.set(rx, ry, rz);
       g.add(car);
     });
+    if (!isClay && kit.rubble_pile) {
+      const rp = cloneModel(kit.rubble_pile);
+      rp.position.set(0.2, 0.0, 1.25);
+      rp.scale.setScalar(0.72);
+      g.add(rp);
+    }
   } else if (scenarioId === 'scenario_chemical') {
-    const tankMat = new THREE.MeshStandardMaterial({ color: 0xbec7d1, roughness: 0.26, metalness: isClay ? 0.12 : 0.7 });
-    [-4.2, -0.6].forEach((tx, i) => {
-      const silo = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 4.8, 24), tankMat);
-      silo.position.set(tx, 2.35, 0);
-      silo.rotation.z = i === 1 ? 0.24 : 0;
-      silo.castShadow = true;
-      g.add(silo);
-    });
-    const deconArch = new THREE.Mesh(
-      new THREE.TorusGeometry(2.0, 0.28, 14, 28, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.55 })
-    );
-    deconArch.position.set(4.8, 0.1, 2.2);
-    deconArch.castShadow = true;
-    g.add(deconArch);
+    // Authentic Hsinchu Science Park Hazmat Leak: Real Poly Haven Hazmat Drum Spills + Yellow Decon Canopy Tent!
+    // (Removed weird floating yellow TorusGeometry arch in front of the fire truck!)
+    if (!isClay && kit.hazmat_cluster) {
+      [
+        [-3.2, 0.0, 0.2, 1.25, 0.3],
+        [1.4, 0.0, -0.3, 1.15, -1.6]
+      ].forEach(([hx, hy, hz, sc, yaw]) => {
+        const hzObj = cloneModel(kit.hazmat_cluster);
+        hzObj.position.set(hx, hy, hz);
+        hzObj.rotation.y = yaw;
+        hzObj.scale.setScalar(sc);
+        hzObj.add(createContactShadow(3.6 * sc, 3.2 * sc, 0.5));
+        g.add(hzObj);
+      });
+    } else {
+      const tankMat = new THREE.MeshStandardMaterial({ color: 0xbec7d1, roughness: 0.26, metalness: 0.15 });
+      [-4.2, -0.6].forEach((tx, i) => {
+        const silo = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 4.2, 24), tankMat);
+        silo.position.set(tx, 2.1, 0);
+        silo.rotation.z = i === 1 ? 0.22 : 0;
+        silo.castShadow = true;
+        g.add(silo);
+      });
+    }
+
+    // Real Sketchfab Pop-Up Yellow Hazmat Decontamination Tent cleanly positioned to the West side!
+    if (kit.triage_tent) {
+      const deconTent = new THREE.Group();
+      deconTent.position.set(-6.8, 0.0, 1.1);
+      const tentModel = cloneModel(kit.triage_tent);
+      tentModel.traverse((ch) => {
+        if (ch.isMesh && ch.material?.name?.includes('Tent_EMS_')) {
+          ch.material = ch.material.clone();
+          ch.material.color.setHex(ch.material.name.includes('Red') ? 0xd97706 : 0xfef08a);
+        }
+      });
+      tentModel.scale.setScalar(0.88);
+      deconTent.add(tentModel);
+      const deconBanner = makeSignboardTexture('化災除污區', 'DECON STATION', '#713f12', '#fef08a', '#facc15', !isClay);
+      const dSign = new THREE.Mesh(
+        new THREE.BoxGeometry(2.9, 0.46, 0.08),
+        new THREE.MeshStandardMaterial({ map: deconBanner, roughness: 0.6 })
+      );
+      dSign.position.set(0, 2.02, 1.65);
+      deconTent.add(dSign);
+      deconTent.add(createContactShadow(3.4, 3.4, 0.48));
+      g.add(deconTent);
+    }
   } else if (scenarioId === 'scenario_stadium') {
-    const archWall = new THREE.Mesh(new THREE.BoxGeometry(13.5, 4.4, 2.1), concreteMat);
-    archWall.position.set(0, 2.2, -0.5);
+    // Layered Hsinchu Municipal Stadium Exit 3 Architectural Entrance + Collapsed Debris!
+    const facadeMat = new THREE.MeshStandardMaterial({ color: isClay ? 0xd6cfc2 : 0x6b7280, roughness: 0.85 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.4 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.4, metalness: 0.5 });
+
+    const archWall = new THREE.Mesh(new THREE.BoxGeometry(14.0, 4.6, 2.2), facadeMat);
+    archWall.position.set(0, 2.3, -0.7);
     archWall.castShadow = true;
+    archWall.receiveShadow = true;
     g.add(archWall);
+
+    // Wide architectural glass entry bay + overhanging steel entrance canopy + concrete steps
+    const entryGlass = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.4, 0.16), glassMat);
+    entryGlass.position.set(0, 1.25, 0.44);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.24, 1.8), canopyMat);
+    canopy.position.set(0, 2.65, 1.0);
+    canopy.castShadow = true;
+    const steps = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.22, 1.4), concreteMat);
+    steps.position.set(0, 0.11, 1.0);
+    g.add(entryGlass, canopy, steps);
+
     const signTex = makeSignboardTexture('新竹市立體育館', '三號出口 EXIT 3', '#1e3a8a', '#ffffff', '#38bdf8', !isClay);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.4, 0.2), new THREE.MeshBasicMaterial({ map: signTex }));
-    sign.position.set(0, 3.3, 0.6);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.25, 0.2), new THREE.MeshBasicMaterial({ map: signTex }));
+    sign.position.set(0, 3.55, 0.48);
     g.add(sign);
+
+    if (!isClay && kit.rubble_pile) {
+      const rp = cloneModel(kit.rubble_pile);
+      rp.position.set(-4.6, 0.0, 1.35);
+      rp.scale.setScalar(0.65);
+      g.add(rp);
+    }
   } else if (scenarioId === 'scenario_pileup') {
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.55 });
+    // Realistic Taiwan Freeway 1 Multi-Vehicle Pileup: Real Sketchfab Sedans + Angled Bus + Debris!
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.7 });
     const pillarL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.8, 12), darkMetal);
-    pillarL.position.set(-8.2, 2.9, -1.0);
+    pillarL.position.set(-8.2, 2.9, -1.2);
     const pillarR = pillarL.clone();
     pillarR.position.x = 8.2;
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(17, 0.35, 0.35), darkMetal);
-    beam.position.set(0, 5.4, -1.0);
-    g.add(pillarL, pillarR, beam);
+    const beamTop = new THREE.Mesh(new THREE.BoxGeometry(17, 0.26, 0.28), darkMetal);
+    beamTop.position.set(0, 5.55, -1.2);
+    const beamBot = new THREE.Mesh(new THREE.BoxGeometry(17, 0.22, 0.24), darkMetal);
+    beamBot.position.set(0, 4.75, -1.2);
+    g.add(pillarL, pillarR, beamTop, beamBot);
 
     const fwyTex = makeSignboardTexture('國道 1 號 新竹 / 香山', '南下 103K 頭份・竹南 →', '#065f46', '#ffffff', '#ffffff', !isClay);
     const fwySign = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.0, 0.18), new THREE.MeshBasicMaterial({ map: fwyTex }));
-    fwySign.position.set(0, 5.2, -0.82);
+    fwySign.position.set(0, 5.15, -1.0);
     g.add(fwySign);
 
-    const car1 = cloneModel(kit.train_coach);
-    car1.scale.set(0.75, 0.65, 0.42);
-    car1.position.set(-1.6, 0.12, 0.8);
-    car1.rotation.set(0.08, 1.2, 0.14);
-    g.add(car1);
+    // Real angled City Bus + 3 Collided Sedan Cars in realistic commuter colors!
+    const bus = cloneModel(kit.train_coach);
+    bus.position.set(-3.2, 0.04, -0.3);
+    bus.rotation.set(0.06, 1.32, 0.12);
+    g.add(bus);
+
+    if (!isClay && kit.sedan_car) {
+      [
+        [1.8, 0.02, 0.65, 0.04, -0.95, 0.05, 0xdbeafe],
+        [4.2, 0.02, -0.55, -0.05, 2.25, -0.08, 0x1e293b],
+        [-0.4, 0.02, 1.55, 0.02, 0.45, 0.04, 0x991b1b]
+      ].forEach(([cx, cy, cz, rx, ry, rz, tint]) => {
+        const car = cloneModel(kit.sedan_car);
+        car.position.set(cx, cy, cz);
+        car.rotation.set(rx, ry, rz);
+        car.traverse((ch) => {
+          if (ch.isMesh && ch.material?.name?.toLowerCase().includes('chassis')) {
+            ch.material = ch.material.clone();
+            ch.material.color.setHex(tint);
+          }
+        });
+        car.add(createContactShadow(2.2, 4.5, 0.55));
+        g.add(car);
+      });
+    }
+    if (!isClay && kit.rubble_pile) {
+      const rp = cloneModel(kit.rubble_pile);
+      rp.position.set(0.8, 0.0, 0.2);
+      rp.scale.setScalar(0.55);
+      g.add(rp);
+    }
   } else {
     // Earthquake / Building Collapse: Use real 3D-Scanned Concrete Debris Rubble Piles in Realistic mode!
     if (!isClay && kit.rubble_pile) {
@@ -952,7 +1119,7 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
     });
   }
 
-  // Real Sketchfab Worn Reflective Traffic Cones in Realistic mode (Stylized cones in Clay mode)
+  // Real Sketchfab Worn Reflective Traffic Cones + Yellow/Black Hazard Cordon Tape separating Hot Zone!
   if (!isClay && kit.traffic_cone) {
     for (let c = -4; c <= 4; c++) {
       const cone = cloneModel(kit.traffic_cone);
@@ -961,6 +1128,16 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
       cone.add(createContactShadow(0.55, 0.55, 0.45));
       g.add(cone);
     }
+    const tape = new THREE.Mesh(
+      new THREE.PlaneGeometry(17.6, 0.11),
+      new THREE.MeshStandardMaterial({
+        map: getHazardTapeTexture(),
+        roughness: 0.45,
+        side: THREE.DoubleSide
+      })
+    );
+    tape.position.set(0, 0.56, 3.6);
+    g.add(tape);
   } else {
     const coneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: isClay ? 0.76 : 0.48 });
     const coneStripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
@@ -1533,8 +1710,32 @@ export default function Hsinchu3DStage({
         rainGeo.attributes.position.needsUpdate = true;
       }
 
-      // Animate ambient officers (Triage Tent & ICP Command SUV) + Live Dual Red Emergency Strobes!
-      ambientActors.forEach((act) => act.mixer?.update(dt));
+      // Animate ambient officers (Triage Tent, ICP Command SUV & Patrolling Hot Zone Firefighter!)
+      ambientActors.forEach((act) => {
+        act.mixer?.update(dt);
+        if (act.patrol && act.model) {
+          const p = act.patrol;
+          if (p.pause > 0) {
+            p.pause -= dt;
+            act.fadeTo('Idle', 0.25, 1.0);
+          } else {
+            act.fadeTo('Walk', 0.2, 0.95);
+            act.model.position.x += p.dir * 1.35 * dt;
+            const targetYaw = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+            let diff = targetYaw - act.model.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            act.model.rotation.y += diff * Math.min(1, dt * 6);
+            if (act.model.position.x >= p.xMax) {
+              p.dir = -1;
+              p.pause = 2.2;
+            } else if (act.model.position.x <= p.xMin) {
+              p.dir = 1;
+              p.pause = 2.2;
+            }
+          }
+        }
+      });
       sceneStrobes.forEach((st) => {
         const onLeft = Math.floor(t * st.speed + st.phase) % 2 === 0;
         st.leftMats.forEach((m) => {
@@ -2202,14 +2403,20 @@ export default function Hsinchu3DStage({
           group.add(haloMesh);
 
           const sheetGroup = new THREE.Group();
-          const mainSheet = new THREE.Mesh(
-            new THREE.CapsuleGeometry(0.32, 1.05, 6, 12),
-            new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.92 })
-          );
-          mainSheet.rotation.x = Math.PI / 2;
-          mainSheet.scale.set(1.15, 1.0, 0.52);
-          mainSheet.position.y = 0.28;
-          sheetGroup.add(mainSheet);
+          if (!isClay && kit.body_sheet) {
+            const draped = cloneModel(kit.body_sheet);
+            draped.position.y = 0.15;
+            sheetGroup.add(draped);
+          } else {
+            const mainSheet = new THREE.Mesh(
+              new THREE.CapsuleGeometry(0.32, 1.05, 6, 12),
+              new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.92 })
+            );
+            mainSheet.rotation.x = Math.PI / 2;
+            mainSheet.scale.set(1.15, 1.0, 0.52);
+            mainSheet.position.y = 0.28;
+            sheetGroup.add(mainSheet);
+          }
           sheetGroup.visible = false;
           carrySubGroup.add(sheetGroup);
 
