@@ -3,13 +3,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RotateCcw, CloudRain, Sun, Sunset, Megaphone, Compass, Camera } from 'lucide-react';
 import { useSkin } from '../theme/SkinContext';
 
 // ============================================================================
-// Blender 5.2 GLB Asset Kit + Poly Haven 1K PBR Texture Loader (Cached)
+// Blender 5.2 GLB Asset Kit + Rigged Multi-Clip Animation + Poly Haven PBR Loader
 // ============================================================================
-const COMMON_MODEL_KEYS = [
+const SHARED_ENV_KEYS = [
   'ambulance',
   'fire_truck',
   'icp_van',
@@ -19,10 +20,22 @@ const COMMON_MODEL_KEYS = [
   'train_coach',
   'tree',
   'triage_tent',
+  'human_firefighter'
+];
+
+const CLAY_MODEL_KEYS = [
+  ...SHARED_ENV_KEYS,
   'human_emt_kneel',
-  'human_firefighter',
   'human_supine',
   'human_sitting'
+];
+
+const REALISTIC_MODEL_KEYS = [
+  ...SHARED_ENV_KEYS,
+  'road_barrier',
+  'stretcher',
+  'patient_rigged',
+  'emt_rigged'
 ];
 
 const styleKitCache = new Map();
@@ -69,7 +82,7 @@ function loadStyleKit(style) {
   const folder = style === 'clay' ? 'clay' : 'realistic';
   if (styleKitCache.has(folder)) return styleKitCache.get(folder);
 
-  const keys = folder === 'realistic' ? [...COMMON_MODEL_KEYS, 'road_barrier'] : COMMON_MODEL_KEYS;
+  const keys = folder === 'realistic' ? REALISTIC_MODEL_KEYS : CLAY_MODEL_KEYS;
 
   const promise = Promise.all(
     keys.map(
@@ -84,17 +97,24 @@ function loadStyleKit(style) {
                   child.receiveShadow = true;
                 }
               });
-              resolve([key, gltf.scene]);
+              resolve([key, gltf.scene, gltf.animations || []]);
             },
             undefined,
             (err) => {
               console.warn(`[AllHazards 3D] Failed to load /models/${folder}/${key}.glb`, err);
-              resolve([key, null]);
+              resolve([key, null, []]);
             }
           );
         })
     )
-  ).then((entries) => Object.fromEntries(entries));
+  ).then((entries) => {
+    const kit = { _anims: {} };
+    entries.forEach(([key, sceneObj, anims]) => {
+      kit[key] = sceneObj;
+      kit._anims[key] = anims;
+    });
+    return kit;
+  });
 
   styleKitCache.set(folder, promise);
   return promise;
@@ -110,6 +130,80 @@ function cloneModel(template) {
     }
   });
   return clone;
+}
+
+/**
+ * Instantiate an independently animated SkinnedMesh actor from a rigged Blender GLB.
+ * Uses SkeletonUtils.clone() so every clone owns its own live Skeleton + AnimationMixer!
+ */
+function createRiggedActor(templateScene, clips = [], initialClip = 'Idle', opts = {}) {
+  if (!templateScene) {
+    return {
+      model: new THREE.Group(),
+      mixer: null,
+      actions: {},
+      fadeTo: () => {},
+      getCurrent: () => null
+    };
+  }
+
+  const model = SkeletonUtils.clone(templateScene);
+  model.traverse((child) => {
+    if (child.isMesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+      // Prevent frustum culling from hiding SkinnedMeshes whose animated pose moves outside rest bbox!
+      if (child.isSkinnedMesh) child.frustumCulled = false;
+      if (opts.shirtHex && child.material?.name?.includes('PatientShirt')) {
+        child.material = child.material.clone();
+        child.material.color.setHex(opts.shirtHex);
+      }
+    }
+  });
+
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = {};
+  (clips || []).forEach((clip) => {
+    const act = mixer.clipAction(clip);
+    act.setLoop(THREE.LoopRepeat, Infinity);
+    actions[clip.name] = act;
+  });
+
+  let currentClip = null;
+  const fadeTo = (clipName, duration = 0.2, timeScale = 1.0) => {
+    const next = actions[clipName];
+    if (!next) return;
+    if (currentClip === clipName) {
+      next.timeScale = timeScale;
+      return;
+    }
+    const prev = currentClip ? actions[currentClip] : null;
+    next.reset();
+    next.enabled = true;
+    next.setEffectiveTimeScale(timeScale);
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev && prev !== next) {
+      prev.crossFadeTo(next, duration, false);
+    }
+    currentClip = clipName;
+  };
+
+  if (actions[initialClip]) {
+    const act = actions[initialClip];
+    act.reset().play();
+    // Stagger phase slightly so crowds don't breathe/step in eerie robot lockstep
+    act.time = Math.random() * Math.max(0.1, act.getClip().duration);
+    currentClip = initialClip;
+  }
+
+  return {
+    model,
+    mixer,
+    actions,
+    fadeTo,
+    getCurrent: () => currentClip
+  };
 }
 
 // ============================================================================
@@ -865,6 +959,61 @@ function buildBlenderPatient(role, kit, shirtHex) {
   return model;
 }
 
+/**
+ * Create a 2-Person Stretcher Carrier Pair (Front & Rear EMTs walking in sync while gripping stretcher handles!)
+ * Eliminates floating stretchers in BOTH Realistic (skeletal CarryStretcher) and Clay modes.
+ */
+function buildCarrierPair(kit, isClay) {
+  const pairGroup = new THREE.Group();
+  pairGroup.visible = false;
+
+  if (!isClay && kit.emt_rigged) {
+    const emtClips = kit._anims?.emt_rigged || [];
+    const front = createRiggedActor(kit.emt_rigged, emtClips, 'CarryStretcher');
+    const rear = createRiggedActor(kit.emt_rigged, emtClips, 'CarryStretcher');
+    // Sync front & rear carrier step cadence (in-step military stretcher carry!)
+    if (front.actions.CarryStretcher && rear.actions.CarryStretcher) {
+      rear.actions.CarryStretcher.time = front.actions.CarryStretcher.time;
+    }
+    front.model.position.set(0, 0, 1.08);
+    rear.model.position.set(0, 0, -1.04);
+    pairGroup.add(front.model, rear.model);
+
+    const shF = createContactShadow(0.95, 0.95, 0.48);
+    shF.position.set(0, 0.022, 1.08);
+    const shR = createContactShadow(0.95, 0.95, 0.48);
+    shR.position.set(0, 0.022, -1.04);
+    pairGroup.add(shF, shR);
+
+    return {
+      group: pairGroup,
+      frontActor: front,
+      rearActor: rear,
+      frontMesh: front.model,
+      rearMesh: rear.model,
+      assignedPatientId: null,
+      isRigged: true
+    };
+  }
+
+  // Clay style: 2 cute clay EMT figurines carrying front & rear ends of the stretcher
+  const frontMesh = cloneModel(kit.human_emt_kneel);
+  frontMesh.position.set(0, 0, 1.02);
+  const rearMesh = cloneModel(kit.human_emt_kneel);
+  rearMesh.position.set(0, 0, -1.02);
+  pairGroup.add(frontMesh, rearMesh);
+
+  return {
+    group: pairGroup,
+    frontActor: null,
+    rearActor: null,
+    frontMesh,
+    rearMesh,
+    assignedPatientId: null,
+    isRigged: false
+  };
+}
+
 const ZONE_STATIONS = {
   black: {
     x: -4.2,
@@ -1135,7 +1284,24 @@ export default function Hsinchu3DStage({
     const patientNodes = new Map();
     const vehicleNodes = new Map();
     const emtPool = [];
+    const carrierPairPool = [];
     const cameraGlide = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() };
+
+    const releaseCarrierPair = (node) => {
+      if (node && node.carrierPair) {
+        node.carrierPair.group.visible = false;
+        node.carrierPair.assignedPatientId = null;
+        node.carrierPair = null;
+      }
+    };
+
+    const acquireCarrierPair = (pid) => {
+      const free = carrierPairPool.find((p) => p.assignedPatientId === null);
+      if (!free) return null;
+      free.assignedPatientId = pid;
+      free.group.visible = true;
+      return free;
+    };
 
     const raycaster = new THREE.Raycaster();
     const pointerDownPos = { x: 0, y: 0 };
@@ -1245,20 +1411,24 @@ export default function Hsinchu3DStage({
         rainGeo.attributes.position.needsUpdate = true;
       }
 
-      // Realistic Ground-Level Patient Walking / Stretcher Transport (Zero Flying / Zero Teleport!)
+      // Realistic Skeletal Walking & 2-Person Stretcher Carrying (ZERO Floating / ZERO Sliding!)
       patientNodes.forEach((node, pid) => {
-        if (!node.group.visible) return;
+        if (!node.group.visible) {
+          releaseCarrierPair(node);
+          return;
+        }
         const cur = node.group.position;
         const dx = node.targetPos.x - cur.x;
         const dz = node.targetPos.z - cur.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.06) {
-          const speed = node.isBoarding ? 5.2 : 3.4;
+        const isMoving = dist > 0.12;
+        const speed = node.isBoarding ? 4.8 : node.pose === 'sitting' ? 3.2 : 3.0;
+
+        if (isMoving) {
           const step = Math.min(dist, speed * dt);
           cur.x += (dx / dist) * step;
           cur.z += (dz / dist) * step;
-          // Grounded subtle walking/carrying cadence bob (strictly at road level)
-          cur.y = node.targetPos.y + Math.abs(Math.sin(t * 8.5 + pid)) * 0.05;
+          cur.y += (0.02 - cur.y) * Math.min(1, dt * 8);
           // Orient naturally toward travel direction
           const desiredYaw = Math.atan2(dx, dz);
           let diff = desiredYaw - node.group.rotation.y;
@@ -1268,12 +1438,82 @@ export default function Hsinchu3DStage({
         } else {
           cur.x = node.targetPos.x;
           cur.z = node.targetPos.z;
-          cur.y = node.targetPos.y;
+          cur.y += (node.targetPos.y - cur.y) * Math.min(1, dt * 10);
           // Rest neatly aligned on mat
           let diff = 0 - node.group.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           node.group.rotation.y += diff * Math.min(1, dt * 6);
+        }
+
+        // Drive real skeletal AnimationMixer + 2-Person Stretcher Carrier Choreography!
+        if (node.isRigged && node.actor) {
+          node.actor.mixer.update(dt);
+          if (node.pose === 'sitting') {
+            // Ambulatory Green Patient: walks on own two feet -> sits naturally on green tarp!
+            releaseCarrierPair(node);
+            if (node.stretcherMesh) node.stretcherMesh.visible = false;
+            node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
+            if (isMoving) {
+              node.actor.fadeTo('Walk', 0.18, speed / 2.25);
+            } else if (node.isBoarding) {
+              node.actor.fadeTo('Idle', 0.2, 1.0);
+            } else {
+              node.actor.fadeTo('SitIdle', 0.28, 1.0);
+            }
+          } else {
+            // Non-ambulatory Red / Yellow / Black / Untriaged Patient: lies supine on stretcher,
+            // physically carried at waist height by 2 walking EMTs whenever moving!
+            if (node.stretcherMesh) node.stretcherMesh.visible = true;
+            node.actor.fadeTo('LieSupine', 0.22, 1.0);
+            if (isMoving) {
+              if (!node.carrierPair) {
+                node.carrierPair = acquireCarrierPair(pid);
+              }
+              const targetLift = node.carrierPair ? 0.56 : 0.0;
+              node.carrySubGroup.position.y += (targetLift - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
+              if (node.carrierPair) {
+                const pair = node.carrierPair;
+                pair.group.visible = true;
+                pair.group.position.set(cur.x, 0.02, cur.z);
+                pair.group.rotation.y = node.group.rotation.y;
+                const carryScale = speed / 2.3;
+                pair.frontActor.fadeTo('CarryStretcher', 0.12, carryScale);
+                pair.rearActor.fadeTo('CarryStretcher', 0.12, carryScale);
+                pair.frontActor.mixer.update(dt);
+                pair.rearActor.mixer.update(dt);
+              }
+            } else {
+              node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
+              releaseCarrierPair(node);
+            }
+          }
+        } else {
+          // Clay style fallback: cute waddle + 2 Clay carrier EMTs when stretcher moves!
+          if (node.pose === 'supine' && isMoving) {
+            if (!node.carrierPair) {
+              node.carrierPair = acquireCarrierPair(pid);
+            }
+            const targetLift = node.carrierPair ? 0.42 : 0.0;
+            node.carrySubGroup.position.y += (targetLift - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
+            if (node.carrierPair) {
+              const pair = node.carrierPair;
+              pair.group.visible = true;
+              pair.group.position.set(cur.x, 0.04, cur.z);
+              pair.group.rotation.y = node.group.rotation.y;
+              const waddle = Math.sin(t * 10 + pid) * 0.12;
+              pair.frontMesh.rotation.z = waddle;
+              pair.rearMesh.rotation.z = waddle;
+            }
+          } else {
+            node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
+            if (isMoving && node.pose === 'sitting') {
+              node.carrySubGroup.rotation.z = Math.sin(t * 10 + pid) * 0.12;
+            } else {
+              node.carrySubGroup.rotation.z *= 0.8;
+            }
+            releaseCarrierPair(node);
+          }
         }
 
         if (node.haloMesh.visible) {
@@ -1282,31 +1522,39 @@ export default function Hsinchu3DStage({
         }
       });
 
-      // Realistic Ground-Level EMT Walking Between Patients & Ambulances (No Teleport!)
+      // Realistic Skeletal EMT Walking, Kneel-Treating & Standby Idle (ZERO Sliding!)
       emtPool.forEach((emt, idx) => {
         if (!emt.visible) return;
+        const actor = emt.userData.actor;
+        if (actor && actor.mixer) {
+          actor.mixer.update(dt);
+        }
         const tgt = emt.userData.targetPos;
         if (tgt) {
           const dx = tgt.x - emt.position.x;
           const dz = tgt.z - emt.position.z;
           const dist = Math.hypot(dx, dz);
-          if (dist > 0.08) {
-            const step = Math.min(dist, 4.4 * dt);
+          if (dist > 0.12) {
+            const step = Math.min(dist, 4.0 * dt);
             emt.position.x += (dx / dist) * step;
             emt.position.z += (dz / dist) * step;
-            emt.position.y = 0.06 + Math.abs(Math.sin(t * 10 + idx)) * 0.06;
+            emt.position.y = actor ? 0.02 : 0.06 + Math.abs(Math.sin(t * 10 + idx)) * 0.06;
             const walkYaw = Math.atan2(dx, dz);
             let diff = walkYaw - emt.rotation.y;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
             emt.rotation.y += diff * Math.min(1, dt * 10);
+            if (actor) actor.fadeTo('Walk', 0.18, 1.45);
           } else {
-            emt.position.y = 0.05 + Math.abs(Math.sin(t * 4.2 + idx)) * 0.04;
+            emt.position.y = actor ? 0.02 : 0.05 + Math.abs(Math.sin(t * 4.2 + idx)) * 0.04;
             const restYaw = emt.userData.restYaw ?? -0.85;
             let diff = restYaw - emt.rotation.y;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
             emt.rotation.y += diff * Math.min(1, dt * 6);
+            if (actor) {
+              actor.fadeTo(emt.userData.isTreating ? 'KneelTreat' : 'Idle', 0.25, 1.0);
+            }
           }
         }
       });
@@ -1469,6 +1717,8 @@ export default function Hsinchu3DStage({
       patientNodes,
       vehicleNodes,
       emtPool,
+      carrierPairPool,
+      releaseCarrierPair,
       haloGeo,
       haloTex,
       kit: null,
@@ -1498,12 +1748,28 @@ export default function Hsinchu3DStage({
         scene.add(buildBlenderTriagePad(kit, cfg, isClay, pbr));
       });
 
+      const useRiggedEmt = !isClay && Boolean(kit.emt_rigged);
+      const emtClips = kit._anims?.emt_rigged || [];
       for (let e = 0; e < 14; e++) {
-        const emtMesh = cloneModel(kit.human_emt_kneel);
-        emtMesh.add(createContactShadow(1.05, 1.05, 0.5));
-        emtMesh.visible = false;
-        scene.add(emtMesh);
-        emtPool.push(emtMesh);
+        const emtGroup = new THREE.Group();
+        if (useRiggedEmt) {
+          const actor = createRiggedActor(kit.emt_rigged, emtClips, 'Idle');
+          emtGroup.add(actor.model);
+          emtGroup.userData.actor = actor;
+        } else {
+          emtGroup.add(cloneModel(kit.human_emt_kneel));
+        }
+        emtGroup.add(createContactShadow(1.05, 1.05, 0.5));
+        emtGroup.visible = false;
+        scene.add(emtGroup);
+        emtPool.push(emtGroup);
+      }
+
+      // Pool of 6 reusable 2-Person Stretcher Carrier Pairs (12 carrier EMTs max, mobile-friendly!)
+      for (let c = 0; c < 6; c++) {
+        const pair = buildCarrierPair(kit, isClay);
+        scene.add(pair.group);
+        carrierPairPool.push(pair);
       }
 
       setModelsReady(true);
@@ -1515,6 +1781,12 @@ export default function Hsinchu3DStage({
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      patientNodes.forEach((n) => n.actor?.mixer?.stopAllAction());
+      emtPool.forEach((e) => e.userData?.actor?.mixer?.stopAllAction());
+      carrierPairPool.forEach((p) => {
+        p.frontActor?.mixer?.stopAllAction();
+        p.rearActor?.mixer?.stopAllAction();
+      });
       controls.dispose();
       envRT.dispose();
       pmremGen.dispose();
@@ -1570,7 +1842,7 @@ export default function Hsinchu3DStage({
     if (!eng || !eng.kit || !gameStateData || !modelsReady) return;
 
     const { patients = [], vehicles = [], manpower = {}, currentScenario = {} } = gameStateData;
-    const { patientNodes, vehicleNodes, emtPool, scene, disasterHolder, haloGeo, haloTex, kit } = eng;
+    const { patientNodes, vehicleNodes, emtPool, releaseCarrierPair, scene, disasterHolder, haloGeo, haloTex, kit } = eng;
 
     const scenId = currentScenario.id || 'scenario_collapse';
     if (eng.loadedScenarioId !== scenId) {
@@ -1636,21 +1908,58 @@ export default function Hsinchu3DStage({
     const activeIds = new Set();
     const caredLocations = [];
 
+    const useRiggedPatient = !isClay && Boolean(kit.patient_rigged);
+    const patClips = kit._anims?.patient_rigged || [];
+
     Object.entries(zoneBuckets).forEach(([zoneKey, list]) => {
       list.forEach((p, slotIdx) => {
         activeIds.add(p.id);
         let node = patientNodes.get(p.id);
         const desiredPose = zoneKey === 'green' ? 'sitting' : 'supine';
 
-        if (!node || node.pose !== desiredPose) {
-          if (node) scene.remove(node.group);
+        // In rigged mode, ONE persistent multi-clip actor smoothly transitions LieSupine <-> Walk <-> SitIdle!
+        // In clay mode, swap static clay pose mesh when transitioning supine <-> sitting.
+        const needsBuild = !node || (!node.isRigged && node.pose !== desiredPose);
+        if (needsBuild) {
+          if (node) {
+            releaseCarrierPair(node);
+            node.actor?.mixer?.stopAllAction();
+            scene.remove(node.group);
+          }
 
           const shirtPalette = isClay
             ? [0x38bdf8, 0xf97316, 0xa855f7, 0x10b981, 0xec4899, 0x3b82f6]
-            : [0x0f766e, 0x4338ca, 0x475569, 0x7e22ce, 0x0369a1, 0x9f1239];
+            : [0x0f766e, 0x4338ca, 0x475569, 0x7e22ce, 0x0369a1, 0x9f1239, 0x3f6212, 0xb45309];
+          const shirtHex = shirtPalette[p.id % shirtPalette.length];
+
           const group = new THREE.Group();
-          group.add(buildBlenderPatient(desiredPose, kit, shirtPalette[p.id % shirtPalette.length]));
-          group.add(createContactShadow(desiredPose === 'supine' ? 1.1 : 0.95, desiredPose === 'supine' ? 2.1 : 1.0, 0.55));
+          const carrySubGroup = new THREE.Group();
+          group.add(carrySubGroup);
+
+          let actor = null;
+          let stretcherMesh = null;
+
+          if (useRiggedPatient) {
+            actor = createRiggedActor(
+              kit.patient_rigged,
+              patClips,
+              desiredPose === 'sitting' ? 'SitIdle' : 'LieSupine',
+              { shirtHex }
+            );
+            carrySubGroup.add(actor.model);
+
+            if (kit.stretcher) {
+              stretcherMesh = cloneModel(kit.stretcher);
+              stretcherMesh.visible = desiredPose !== 'sitting';
+              carrySubGroup.add(stretcherMesh);
+            }
+          } else {
+            carrySubGroup.add(buildBlenderPatient(desiredPose, kit, shirtHex));
+          }
+
+          const contactShadow = createContactShadow(1.15, 2.15, 0.55);
+          if (desiredPose === 'sitting') contactShadow.scale.set(0.84, 1, 0.48);
+          group.add(contactShadow);
           group.userData = { patientId: p.id };
 
           const haloMesh = new THREE.Mesh(
@@ -1671,7 +1980,7 @@ export default function Hsinchu3DStage({
           mainSheet.position.y = 0.28;
           sheetGroup.add(mainSheet);
           sheetGroup.visible = false;
-          group.add(sheetGroup);
+          carrySubGroup.add(sheetGroup);
 
           const badgeCanvas = document.createElement('canvas');
           badgeCanvas.width = 160;
@@ -1687,15 +1996,22 @@ export default function Hsinchu3DStage({
           const spawnRow = Math.floor(slotIdx / 4);
           const prevPos = node
             ? node.group.position.clone()
-            : new THREE.Vector3(-5.4 + spawnCol * 3.6, 0.06, -6.5 - spawnRow * 2.5);
+            : new THREE.Vector3(-5.4 + spawnCol * 3.6, 0.02, -6.5 - spawnRow * 2.5);
           group.position.copy(prevPos);
           scene.add(group);
 
           node = {
             group,
+            carrySubGroup,
+            actor,
+            stretcherMesh,
+            contactShadow,
+            isRigged: useRiggedPatient,
+            carrierPair: null,
             pose: desiredPose,
             badgeCanvas,
             badgeTex,
+            badgeSprite: sprite,
             haloMesh,
             sheetGroup,
             isBoarding: false,
@@ -1704,6 +2020,17 @@ export default function Hsinchu3DStage({
           patientNodes.set(p.id, node);
         }
 
+        node.pose = desiredPose;
+        if (node.contactShadow) {
+          if (desiredPose === 'sitting') {
+            node.contactShadow.scale.set(0.84, 1, 0.48);
+          } else {
+            node.contactShadow.scale.set(1, 1, 1);
+          }
+        }
+        if (node.badgeSprite) {
+          node.badgeSprite.position.y = desiredPose === 'sitting' ? 2.2 : 1.95;
+        }
         node.group.visible = true;
         const isSel = selectedPatientId === p.id;
         node.haloMesh.visible = isSel;
@@ -1713,18 +2040,18 @@ export default function Hsinchu3DStage({
         node.badgeTex.needsUpdate = true;
 
         if (p.boardingVehicleId && bayCoordsByVehId.has(p.boardingVehicleId)) {
-          // Patient is actively walking / being wheeled into the rear tailgate of their ambulance!
+          // Patient is actively walking (Green) or carried by 2 EMTs (Red/Yellow) to ambulance tailgate!
           const bay = bayCoordsByVehId.get(p.boardingVehicleId);
           node.isBoarding = true;
-          node.targetPos.set(bay.x, 0.08, bay.z - 2.95);
-          // Escorting EMT walks right beside the boarding stretcher!
-          caredLocations.unshift({ x: bay.x + 0.78, z: bay.z - 2.95, yaw: -Math.PI / 2 });
+          node.targetPos.set(bay.x, 0.02, bay.z - 2.95);
+          // Escorting EMT stands cleanly beside rear ambulance doors ready to receive patient
+          caredLocations.unshift({ x: bay.x + 1.05, z: bay.z - 2.55, yaw: -Math.PI / 2, isTreating: false });
         } else if (zoneKey === 'unknown') {
           node.isBoarding = false;
           // Generous spacing (3.6m x 2.6m) so stretchers NEVER overlap!
           const col = slotIdx % 4;
           const row = Math.floor(slotIdx / 4);
-          node.targetPos.set(-5.4 + col * 3.6, 0.06, -6.4 - row * 2.6);
+          node.targetPos.set(-5.4 + col * 3.6, 0.02, -6.4 - row * 2.6);
         } else {
           node.isBoarding = false;
           const st = ZONE_STATIONS[zoneKey];
@@ -1735,39 +2062,45 @@ export default function Hsinchu3DStage({
           const spacingZ = zoneKey === 'green' ? 1.55 : 2.15;
           const tx = st.x - ((cols - 1) * spacingX) / 2 + col * spacingX;
           const tz = st.z - 1.0 + row * spacingZ;
-          node.targetPos.set(tx, 0.14, tz);
+          // Sit/lie directly on top of the tarp surface (tarp cloth is at y=0.085..0.095)
+          node.targetPos.set(tx, isClay ? 0.14 : 0.095, tz);
 
           if (p.hasMatCare && zoneKey !== 'black' && zoneKey !== 'green') {
-            caredLocations.push({ x: tx + 0.78, z: tz + 0.2, yaw: -0.95 });
+            caredLocations.push({ x: tx + 0.78, z: tz + 0.15, yaw: -Math.PI / 2, isTreating: true });
           }
         }
       });
     });
 
     patientNodes.forEach((node, pid) => {
-      if (!activeIds.has(pid)) node.group.visible = false;
+      if (!activeIds.has(pid)) {
+        node.group.visible = false;
+        releaseCarrierPair(node);
+      }
     });
 
-    // 3C. Assign EMT walking target positions (walk smoothly on ground, NEVER teleport!)
+    // 3C. Assign EMT walking target positions (walk smoothly on ground -> KneelTreat or Standby Idle!)
     const emtLimit = Math.min(emtPool.length, manpower.onSceneEmts || 2);
     emtPool.forEach((emtMesh, idx) => {
       if (idx < emtLimit && idx < caredLocations.length) {
         const loc = caredLocations[idx];
         if (!emtMesh.visible) {
-          emtMesh.position.set(loc.x, 0.06, loc.z);
+          emtMesh.position.set(loc.x, 0.02, loc.z);
         }
         emtMesh.visible = true;
-        emtMesh.userData.targetPos = new THREE.Vector3(loc.x, 0.06, loc.z);
-        emtMesh.userData.restYaw = loc.yaw ?? -0.85;
+        emtMesh.userData.targetPos = new THREE.Vector3(loc.x, 0.02, loc.z);
+        emtMesh.userData.restYaw = loc.yaw ?? -Math.PI / 2;
+        emtMesh.userData.isTreating = loc.isTreating !== false;
       } else if (idx < Math.min(2, emtLimit)) {
         const sx = -9.4 + idx * 1.4;
         const sz = 1.6;
         if (!emtMesh.visible) {
-          emtMesh.position.set(sx, 0.06, sz);
+          emtMesh.position.set(sx, 0.02, sz);
         }
         emtMesh.visible = true;
-        emtMesh.userData.targetPos = new THREE.Vector3(sx, 0.06, sz);
+        emtMesh.userData.targetPos = new THREE.Vector3(sx, 0.02, sz);
         emtMesh.userData.restYaw = 0.5;
+        emtMesh.userData.isTreating = false;
       } else {
         emtMesh.visible = false;
       }
