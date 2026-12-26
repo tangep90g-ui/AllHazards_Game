@@ -20,7 +20,7 @@ import {
   Download,
   Share2
 } from 'lucide-react';
-import { HistoryService } from '../../services/historyService';
+import { HistoryService, ROLE_RUBRIC_AXES } from '../../services/historyService';
 
 const ROLE_ICON = {
   TRIAGE: ScanEye,
@@ -214,13 +214,11 @@ function renderTacticalShareCardCanvas({
     resource: 75,
     survival: 75
   };
-  const axes = [
-    { key: 'triage', label: '檢傷精準', val: dims.triage },
-    { key: 'treatment', label: '救命處置', val: dims.treatment },
-    { key: 'evacuation', label: '黃金後送', val: dims.evacuation },
-    { key: 'resource', label: '車院控管', val: dims.resource },
-    { key: 'survival', label: '零死守護', val: dims.survival }
-  ];
+  const roleAxisDefs = ROLE_RUBRIC_AXES[state.playerRole || 'TRIAGE'] || ROLE_RUBRIC_AXES.TRIAGE;
+  const axes =
+    Array.isArray(evalData.roleAxes) && evalData.roleAxes.length === 5
+      ? evalData.roleAxes
+      : roleAxisDefs.map((ax) => ({ ...ax, val: dims[ax.key] ?? 75 }));
 
   const cx = 284;
   const cy = 435;
@@ -484,6 +482,7 @@ function renderTacticalShareCardCanvas({
   );
 
   const diagText =
+    (Array.isArray(evalData.coaching) && evalData.coaching[0]) ||
     state.keyMistakeInsight ||
     `本局完成 ${evacuatedCount} 名傷患分流後送，檢傷正確率 ${accuracy}%，LSI 救命處置 ${state.metrics?.lsiPerformed || 0} 次，跨轄區與責任醫院能量調度穩健。`;
   ctx.fillStyle = '#f1f5f9';
@@ -549,9 +548,88 @@ export default function AfterActionReportUI({ gameStateData }) {
   const currentRoleCopy = copy.roles[playerRole] || copy.roles.TRIAGE;
 
   const evalData = useMemo(() => {
-    if (lastSavedRecord && lastSavedRecord.dimensions) return lastSavedRecord;
-    return HistoryService.evaluateMatchDimensions(state);
+    const fresh = HistoryService.evaluateMatchDimensions(state);
+    if (lastSavedRecord && lastSavedRecord.dimensions) {
+      return {
+        ...fresh,
+        ...lastSavedRecord,
+        roleAxes: lastSavedRecord.roleAxes || fresh.roleAxes,
+        coaching: lastSavedRecord.coaching || fresh.coaching
+      };
+    }
+    return fresh;
   }, [lastSavedRecord, state]);
+
+  // Role-Tailored 4 Hero KPIs
+  const roleKpis = useMemo(() => {
+    if (playerRole === 'TRIAGE') {
+      const decs = metrics.triageDecisionSecs || [];
+      const avgSec = decs.length > 0 ? `${Math.round(decs.reduce((s, v) => s + v, 0) / decs.length)} 秒/人` : '--';
+      const lsiDone = (metrics.lsiDoneAirway || 0) + (metrics.lsiDoneBleed || 0);
+      const lsiMissed = (metrics.lsiMissedAirway || 0) + (metrics.lsiMissedBleed || 0);
+      return [
+        { label: '檢傷正確率', val: `${accuracy}%`, color: accuracy >= 85 ? 'var(--color-green)' : 'var(--color-red)' },
+        {
+          label: '低估(致命) / 高估',
+          val: `${evalData.undertriagedCount || 0} / ${evalData.overtriagedCount || 0}`,
+          color: (evalData.undertriagedCount || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)'
+        },
+        {
+          label: 'LSI 執行 / 漏做',
+          val: `${lsiDone} / ${lsiMissed}`,
+          color: lsiMissed === 0 ? 'var(--color-green)' : '#f59e0b'
+        },
+        { label: '10s-TST 均速', val: avgSec, color: 'var(--accent)' }
+      ];
+    }
+    if (playerRole === 'TREATMENT') {
+      const stabTotal = (metrics.stabilizedRedCount || 0) + (metrics.stabilizedYellowCount || 0);
+      const alsTot = (metrics.alsToRedCount || 0) + (metrics.alsToYellowCount || 0);
+      const alsMatchPct = alsTot > 0 ? `${Math.round(((metrics.alsToRedCount || 0) / alsTot) * 100)}%` : '100%';
+      return [
+        { label: '紅 / 黃傷穩定數', val: `${metrics.stabilizedRedCount || 0} 紅 / ${metrics.stabilizedYellowCount || 0} 黃`, color: 'var(--color-green)' },
+        {
+          label: '潛伏紅傷攔截',
+          val: `${metrics.interceptedUpgrades || 0} / ${Math.max(metrics.interceptedUpgrades || 0, metrics.underTriageSpawned || 0)}`,
+          color: (metrics.interceptedUpgrades || 0) > 0 ? 'var(--color-green)' : '#f59e0b'
+        },
+        { label: 'ALS 紅傷匹配率', val: alsMatchPct, color: 'var(--accent)' },
+        {
+          label: '醫療區可避免死亡',
+          val: `${metrics.avoidableDeaths || 0} 人`,
+          color: (metrics.avoidableDeaths || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)'
+        }
+      ];
+    }
+    if (playerRole === 'COMMANDER') {
+      const zp = metrics.zonePlacements || {};
+      const optZones = ['action_icp', 'action_setup_treatment', 'action_setup_staging'].filter((k) => zp[k]?.optimal).length;
+      const totSec = Math.max(1, (metrics.bottleneckSec || 0) + (metrics.balancedSec || 0));
+      const balPct = Math.round(((metrics.balancedSec || 0) / totSec) * 100);
+      const safeC = metrics.crisesSafeChoices || 0;
+      const totC = safeC + (metrics.crisesRiskyChoices || 0);
+      return [
+        { label: 'ICS 最佳分區設站', val: `${optZones} / 3 站`, color: optZones >= 3 ? 'var(--color-green)' : '#f59e0b' },
+        { label: '三區無瓶頸比例', val: `${balPct}%`, color: balPct >= 75 ? 'var(--color-green)' : '#f59e0b' },
+        { label: '安全危機決策', val: totC > 0 ? `${safeC} / ${totC}` : '無事件', color: safeC === totC ? 'var(--color-green)' : 'var(--color-red)' },
+        {
+          label: '可避免死亡',
+          val: `${metrics.avoidableDeaths || 0} 人`,
+          color: (metrics.avoidableDeaths || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)'
+        }
+      ];
+    }
+    return [
+      { label: copy.aar.kpis.evacuated, val: `${evacuatedCount} 人`, color: 'var(--color-green)' },
+      { label: copy.aar.kpis.accuracy, val: `${accuracy}%`, color: accuracy >= 80 ? 'var(--color-green)' : 'var(--color-red)' },
+      { label: copy.aar.kpis.firstRed, val: firstRedStr, color: 'var(--text-main)' },
+      {
+        label: copy.aar.kpis.avoidableDeaths,
+        val: `${metrics.avoidableDeaths || 0}`,
+        color: (metrics.avoidableDeaths || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)'
+      }
+    ];
+  }, [playerRole, metrics, accuracy, evalData, evacuatedCount, firstRedStr, copy.aar.kpis]);
 
   // Normalize fleet timeline & dispatch markers for SVG & Canvas rendering
   const timelineSeries = useMemo(() => {
@@ -853,33 +931,14 @@ export default function AfterActionReportUI({ gameStateData }) {
           </button>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem', textAlign: 'center' }}>
-            <div style={{ padding: '0.55rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700 }}>{copy.aar.kpis.evacuated}</div>
-              <div className="ah-num" style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--color-green)' }}>
-                {evacuatedCount} 人
+            {roleKpis.map((kpi) => (
+              <div key={kpi.label} style={{ padding: '0.55rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)' }}>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700 }}>{kpi.label}</div>
+                <div className="ah-num" style={{ fontSize: '1.1rem', fontWeight: 900, color: kpi.color }}>
+                  {kpi.val}
+                </div>
               </div>
-            </div>
-
-            <div style={{ padding: '0.55rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700 }}>{copy.aar.kpis.accuracy}</div>
-              <div className="ah-num" style={{ fontSize: '1.15rem', fontWeight: 900, color: accuracy >= 80 ? 'var(--color-green)' : 'var(--color-red)' }}>
-                {accuracy}%
-              </div>
-            </div>
-
-            <div style={{ padding: '0.55rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700 }}>{copy.aar.kpis.firstRed}</div>
-              <div className="ah-num" style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--text-main)' }}>
-                {firstRedStr}
-              </div>
-            </div>
-
-            <div style={{ padding: '0.55rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700 }}>{copy.aar.kpis.avoidableDeaths}</div>
-              <div className="ah-num" style={{ fontSize: '1.15rem', fontWeight: 900, color: (metrics.avoidableDeaths || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)' }}>
-                {metrics.avoidableDeaths || 0}
-              </div>
-            </div>
+            ))}
           </div>
 
           {/* Career Progression Bar */}
@@ -907,7 +966,138 @@ export default function AfterActionReportUI({ gameStateData }) {
           </div>
         </div>
 
-        {/* Combined Fleet-Availability Step Chart & Multi-Color Dispatch Timeline Whiteboard */}
+        {/* Role-Specific 5-Axis Clinical Competency Rubric & Instructor Coaching */}
+        <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+            <h2 style={{ fontSize: '0.92rem', fontWeight: 900, color: 'var(--accent)' }}>
+              🎯 【{currentRoleCopy.name}】專屬五維核心評分與臨床回饋
+            </h2>
+            <span className="ah-num" style={{ fontSize: '0.74rem', fontWeight: 900, color: 'var(--color-green)' }}>
+              等第 {evalData.grade} ・ {evalData.mastery}/100
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+            {(evalData.roleAxes || []).map((ax) => {
+              const barColor = ax.val >= 82 ? '#22c55e' : ax.val >= 65 ? '#38bdf8' : '#ef4444';
+              return (
+                <div key={ax.key} style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '0.76rem' }}>
+                    <span>
+                      <strong style={{ color: 'var(--text-main)' }}>{ax.label}</strong>
+                      <span style={{ color: 'var(--text-dim)', fontSize: '0.68rem', marginLeft: '6px' }}>{ax.sub}</span>
+                    </span>
+                    <span className="ah-num" style={{ fontWeight: 900, color: barColor }}>{ax.val} 分</span>
+                  </div>
+                  <div style={{ height: '7px', borderRadius: '999px', backgroundColor: 'var(--bg-surface)', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.max(4, ax.val)}%`, height: '100%', backgroundColor: barColor, borderRadius: '999px' }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Actionable Instructor Coaching Takeaways */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem', marginTop: '0.2rem' }}>
+            {(evalData.coaching || []).map((tip, idx) => (
+              <div
+                key={idx}
+                style={{
+                  padding: '0.6rem 0.72rem',
+                  borderRadius: 'var(--radius-btn)',
+                  backgroundColor: 'var(--bg-surface)',
+                  borderLeft: '3.5px solid var(--accent)',
+                  fontSize: '0.78rem',
+                  lineHeight: 1.5,
+                  color: 'var(--text-main)',
+                  fontWeight: 600
+                }}
+              >
+                💡 {tip}
+              </div>
+            ))}
+          </div>
+
+          {/* Role-Specific Clinical Breakdown Chips */}
+          {playerRole === 'COMMANDER' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem', marginTop: '0.2rem' }}>
+              {[
+                { id: 'action_icp', name: '前進指揮站 ICP', opt: '冷區' },
+                { id: 'action_setup_treatment', name: '傷患處置區', opt: '暖區' },
+                { id: 'action_setup_staging', name: '車輛集結區', opt: '冷區' }
+              ].map((item) => {
+                const rec = (metrics.zonePlacements || {})[item.id];
+                const zName = rec ? ({ hot: '熱區(危險)', warm: '暖區', cold: '冷區' }[rec.zone] || rec.zone) : '未設立';
+                const statusClr = !rec ? '#94a3b8' : rec.optimal ? '#22c55e' : rec.dangerHot ? '#ef4444' : '#f59e0b';
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      padding: '0.45rem',
+                      borderRadius: 'var(--radius-btn)',
+                      backgroundColor: 'var(--bg-surface)',
+                      border: `1px solid ${statusClr}`,
+                      textAlign: 'center'
+                    }}
+                  >
+                    <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-dim)' }}>{item.name}</div>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 900, color: statusClr, marginTop: '2px' }}>{zName}</div>
+                    <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>標準：{item.opt}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {playerRole === 'TREATMENT' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem', marginTop: '0.2rem' }}>
+              <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>ALS 派紅 / 派黃</div>
+                <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: '#f59e0b' }}>
+                  {metrics.alsToRedCount || 0} / {metrics.alsToYellowCount || 0}
+                </div>
+              </div>
+              <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>誤將穩定黃傷升紅</div>
+                <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: (metrics.falseUpgrades || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)' }}>
+                  {metrics.falseUpgrades || 0} 次
+                </div>
+              </div>
+              <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>輸液急救包精準</div>
+                <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: 'var(--accent)' }}>
+                  {metrics.emergencyKitSmartCount || 0} 精準 / {metrics.emergencyKitWastedCount || 0} 溢用
+                </div>
+              </div>
+            </div>
+          )}
+
+          {playerRole === 'TRIAGE' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem', marginTop: '0.2rem' }}>
+              <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>暢通呼吸道(開/漏)</div>
+                <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: (metrics.lsiMissedAirway || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)' }}>
+                  {metrics.lsiDoneAirway || 0} / {metrics.lsiMissedAirway || 0}
+                </div>
+              </div>
+              <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>動脈止血帶(綁/漏)</div>
+                <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: (metrics.lsiMissedBleed || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)' }}>
+                  {metrics.lsiDoneBleed || 0} / {metrics.lsiMissedBleed || 0}
+                </div>
+              </div>
+              <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>擴音疏散輕傷</div>
+                <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: 'var(--color-green)' }}>
+                  {metrics.megaphoneEvacCount || 0} 人
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Combined Fleet-Availability Step Chart & Multi-Color Dispatch Timeline Whiteboard (Primary for Transport / Commander) */}
+        {(playerRole === 'TRANSPORT' || playerRole === 'COMMANDER') && (
         <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
             <h2 style={{ fontSize: '0.92rem', fontWeight: 900, color: 'var(--accent)' }}>
@@ -1098,6 +1288,7 @@ export default function AfterActionReportUI({ gameStateData }) {
             </div>
           )}
         </section>
+        )}
 
         {/* 4x Replay Hook: Switch Role on the Exact Same Incident! */}
         <section className="ah-card" style={{ padding: '0.95rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>

@@ -9,6 +9,8 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
   const [gameStateData, setGameStateData] = useState(gameState.getState());
   const [feedbackMsg, setFeedbackMsg] = useState(null);
   const [stepIdx, setStepIdx] = useState(0);
+  const [assessSec, setAssessSec] = useState(0);
+  const assessStartRef = useRef(Date.now());
 
   const dragStartRef = useRef(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -17,18 +19,21 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
     const onState = (s) => setGameStateData(s);
     const onOk = (payload) => {
       const comboTxt = payload?.combo >= 2 ? ` (${copy.hud.comboPrefix} x${payload.combo})` : '';
+      const fastTxt = payload?.fastBonus ? ' ⚡10s達標' : '';
+      const warnTxt = payload?.warning ? ` ｜⚠️${payload.warning}` : '';
       setFeedbackMsg({
-        text: `✓ #${payload?.patient?.id || ''} 判定正確 +${payload?.bonus ?? 200}${comboTxt}`,
-        ok: true
+        text: `✓ #${payload?.patient?.id || ''} 正確 +${payload?.bonus ?? 200}${fastTxt}${comboTxt}${warnTxt}`,
+        ok: !payload?.warning
       });
-      setTimeout(() => setFeedbackMsg(null), 1600);
+      setTimeout(() => setFeedbackMsg(null), payload?.warning ? 3400 : 1800);
     };
     const onErr = (payload) => {
+      const reasonTxt = payload?.reason ? `：${payload.reason}` : '';
       setFeedbackMsg({
-        text: `✗ #${payload?.patient?.id || ''} 判定失誤 ${payload?.penalty ?? -100}`,
+        text: `✗ #${payload?.patient?.id || ''} ${payload?.isUnderTriage ? '低估' : '誤判'} ${payload?.penalty ?? -100}${reasonTxt}`,
         ok: false
       });
-      setTimeout(() => setFeedbackMsg(null), 1800);
+      setTimeout(() => setFeedbackMsg(null), 3200);
     };
     globalEvents.on('STATE_UPDATE', onState);
     globalEvents.on('TRIAGE_CORRECT', onOk);
@@ -56,6 +61,12 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
     if (!sel) return;
     setStepIdx(sel.hasDeteriorated ? 2 : 0);
     setDragOffset({ x: 0, y: 0 });
+    assessStartRef.current = Date.now();
+    setAssessSec(0);
+    const iv = setInterval(() => {
+      setAssessSec(Math.floor((Date.now() - assessStartRef.current) / 1000));
+    }, 500);
+    return () => clearInterval(iv);
   }, [sel?.id, sel?.hasDeteriorated]);
 
   const commitTriage = (color) => {
@@ -66,7 +77,8 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
       // ignore
     }
     const currentId = sel.id;
-    gameState.processTriage(currentId, color);
+    const elapsedSec = Math.max(1, Math.round((Date.now() - assessStartRef.current) / 1000));
+    gameState.processTriage(currentId, color, elapsedSec);
     setDragOffset({ x: 0, y: 0 });
 
     const nextUntriaged = gameState
@@ -190,25 +202,27 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
           className="anim-slide-up"
           style={{
             position: 'absolute',
-            top: '-34px',
+            top: '-38px',
             left: '50%',
             transform: 'translateX(-50%)',
-            backgroundColor: feedbackMsg.ok ? 'rgba(22,163,74,0.94)' : 'rgba(220,38,38,0.94)',
+            backgroundColor: feedbackMsg.ok ? 'rgba(22,163,74,0.95)' : 'rgba(220,38,38,0.95)',
             color: '#ffffff',
-            padding: '0.24rem 0.7rem',
-            borderRadius: '999px',
+            padding: '0.26rem 0.68rem',
+            borderRadius: '12px',
             fontWeight: 900,
-            fontSize: '0.72rem',
-            whiteSpace: 'nowrap',
+            fontSize: '0.7rem',
+            maxWidth: '94vw',
+            textAlign: 'center',
+            lineHeight: 1.3,
             zIndex: 50,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.35)'
+            boxShadow: '0 4px 12px rgba(0,0,0,0.38)'
           }}
         >
           {feedbackMsg.text}
         </div>
       )}
 
-      {/* Row 1: Compact Patient Header + Deterioration / Trauma Alert */}
+      {/* Row 1: Compact Patient Header + Live 10s-TST Stopwatch + Deterioration Alert */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
           <ScanEye size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
@@ -228,24 +242,47 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
           </span>
         </div>
 
-        {sel.hasDeteriorated && sel.status === 'yellow' && (
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '2px',
-              padding: '2px 6px',
-              borderRadius: '999px',
-              backgroundColor: 'rgba(239,68,68,0.28)',
-              color: '#fca5a5',
-              fontSize: '0.66rem',
-              fontWeight: 900,
-              flexShrink: 0
-            }}
-          >
-            <AlertTriangle size={11} /> 休克惡化
-          </span>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
+          {sel.status === 'unknown' && (
+            <span
+              className="ah-num"
+              title="10s-TST 快速檢傷計時（10秒內正確判定額外加分）"
+              style={{
+                padding: '1px 6px',
+                borderRadius: '999px',
+                backgroundColor:
+                  assessSec <= 10
+                    ? 'rgba(22,163,74,0.28)'
+                    : assessSec <= 16
+                      ? 'rgba(234,179,8,0.28)'
+                      : 'rgba(220,38,38,0.32)',
+                color: assessSec <= 10 ? '#86efac' : assessSec <= 16 ? '#fde047' : '#fca5a5',
+                fontSize: '0.66rem',
+                fontWeight: 900
+              }}
+            >
+              ⏱ {assessSec}s
+            </span>
+          )}
+
+          {sel.hasDeteriorated && sel.status === 'yellow' && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '2px',
+                padding: '2px 6px',
+                borderRadius: '999px',
+                backgroundColor: 'rgba(239,68,68,0.28)',
+                color: '#fca5a5',
+                fontSize: '0.66rem',
+                fontWeight: 900
+              }}
+            >
+              <AlertTriangle size={11} /> 休克惡化
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Row 2: 4 Compact START Step Tabs */}

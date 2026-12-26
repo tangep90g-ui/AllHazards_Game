@@ -37,10 +37,26 @@ const ROLE_ICON = {
 function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction, onCollapseForPlacement }) {
   const { copy } = useSkin();
   const {
+    patients = [],
     actionChecklist = {},
     skillsCooldown = {},
+    metrics = {},
     staffAllocation = { triage: 2, treatment: 2, transport: 2, totalPool: 6 }
   } = gameStateData;
+
+  const zonePlacements = metrics.zonePlacements || {};
+  const triageQ = patients.filter((p) => !p.transported && p.status === 'unknown').length;
+  const treatQ = patients.filter(
+    (p) => !p.transported && !p.isStabilized && p.hp > 0 && (p.status === 'red' || p.status === 'yellow')
+  ).length;
+  const transportQ = patients.filter(
+    (p) => !p.transported && !p.assignedVehicleId && (p.isStabilized || p.status === 'green') && p.status !== 'black' && p.status !== 'unknown'
+  ).length;
+  const queueByGroup = {
+    triage: { count: triageQ, label: `待檢 ${triageQ}`, alert: triageQ >= 4 && staffAllocation.triage <= 1 },
+    treatment: { count: treatQ, label: `待穩 ${treatQ}`, alert: treatQ >= 3 && staffAllocation.treatment <= 1 },
+    transport: { count: transportQ, label: `待運 ${transportQ}`, alert: transportQ >= 4 && staffAllocation.transport <= 1 }
+  };
 
   const handleFacilityBtn = (actionId) => {
     if (actionId === 'action_request_als') {
@@ -59,22 +75,57 @@ function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction,
   };
 
   const tacticalButtons = [
-    { id: 'action_icp', icon: Flag, label: '指揮站' },
-    { id: 'action_setup_treatment', icon: HeartPulse, label: '處置區' },
-    { id: 'action_setup_staging', icon: Truck, label: '集結區' },
+    { id: 'action_icp', icon: Flag, label: 'ICP', hint: '冷區' },
+    { id: 'action_setup_treatment', icon: HeartPulse, label: '處置區', hint: '暖區' },
+    { id: 'action_setup_staging', icon: Truck, label: '集結區', hint: '冷區' },
     { id: 'action_request_als', icon: Radio, label: '跨轄支援', cdKey: 'req_als' },
-    { id: 'action_hospital_comms', icon: PhoneCall, label: '醫院擴床', cdKey: 'hosp_comms' }
+    { id: 'action_hospital_comms', icon: PhoneCall, label: '醫院333', cdKey: 'hosp_comms' }
   ];
 
+  const zoneTag = { hot: '熱區!', warm: '暖區', cold: '冷區' };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-      {/* Row 1: Compact Single-Row Facility & Support Buttons */}
-      <div className="no-scrollbar" style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
+      {/* Row 1: ICS Facility Placement (Hot/Warm/Cold) & Cross-County / Hospital Support */}
+      <div className="no-scrollbar" style={{ display: 'flex', gap: '0.32rem', overflowX: 'auto' }}>
         {tacticalButtons.map((btn) => {
           const IconComp = btn.icon;
+          const zp = zonePlacements[btn.id];
+          const isOptimal = zp?.optimal;
+          const isDanger = zp?.dangerHot;
           const done = Boolean(actionChecklist[btn.id]) && !btn.cdKey;
           const cd = btn.cdKey ? skillsCooldown[btn.cdKey] || 0 : 0;
           const isPlacing = pendingAction?.id === btn.id;
+
+          let bg = 'rgba(255,255,255,0.1)';
+          let fg = 'var(--hud-text)';
+          let border = 'var(--hud-border)';
+          if (isPlacing) {
+            bg = 'var(--color-yellow)';
+            fg = '#111827';
+            border = '#fde047';
+          } else if (isDanger) {
+            bg = 'rgba(220,38,38,0.34)';
+            fg = '#fca5a5';
+            border = '#f87171';
+          } else if (isOptimal || (done && !zp)) {
+            bg = 'rgba(22,163,74,0.28)';
+            fg = '#86efac';
+            border = '#4ade80';
+          } else if (zp) {
+            bg = 'rgba(234,179,8,0.25)';
+            fg = '#fde047';
+            border = '#facc15';
+          }
+
+          const btnLabel =
+            cd > 0
+              ? `${btn.label} ${cd}s`
+              : zp
+                ? `${isDanger ? '⚠️' : isOptimal ? '✓' : '△'}${btn.label}(${zoneTag[zp.zone] || ''})`
+                : btn.hint
+                  ? `${btn.label}→${btn.hint}`
+                  : btn.label;
 
           return (
             <button
@@ -85,53 +136,55 @@ function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction,
               className="ah-btn"
               style={{
                 flexShrink: 0,
-                padding: '0.36rem 0.58rem',
-                fontSize: '0.72rem',
-                backgroundColor: isPlacing
-                  ? 'var(--color-yellow)'
-                  : done
-                    ? 'rgba(22,163,74,0.28)'
-                    : 'rgba(255,255,255,0.1)',
-                color: isPlacing ? '#111' : done ? '#86efac' : 'var(--hud-text)',
-                border: `1px solid ${done ? '#4ade80' : 'var(--hud-border)'}`
+                padding: '0.34rem 0.52rem',
+                fontSize: '0.7rem',
+                backgroundColor: bg,
+                color: fg,
+                border: `1px solid ${border}`
               }}
             >
-              <IconComp size={13} />
-              <span>{cd > 0 ? `${btn.label} ${cd}s` : `${done ? '✓' : ''}${btn.label}`}</span>
+              <IconComp size={12} />
+              <span>{btnLabel}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Row 2: Compact 3-Column Manpower Allocation */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.35rem' }}>
+      {/* Row 2: Live 3-Section Queue + Manpower Allocation */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.32rem' }}>
         {['triage', 'treatment', 'transport'].map((gKey) => {
           const gCopy = copy.commander.groups[gKey];
           const val = staffAllocation[gKey] || 0;
+          const q = queueByGroup[gKey];
           return (
             <div
               key={gKey}
               style={{
-                padding: '0.36rem 0.3rem',
+                padding: '0.32rem 0.28rem',
                 borderRadius: 'var(--radius-btn)',
-                backgroundColor: 'rgba(0,0,0,0.24)',
-                border: '1px solid var(--hud-border)',
+                backgroundColor: q.alert ? 'rgba(185, 28, 28, 0.28)' : 'rgba(0,0,0,0.24)',
+                border: `1px solid ${q.alert ? '#f87171' : 'var(--hud-border)'}`,
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: '0.25rem'
+                gap: '0.2rem'
               }}
             >
-              <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--hud-text-dim)' }}>{gCopy.name}</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.66rem', fontWeight: 800 }}>
+                <span style={{ color: 'var(--hud-text-dim)' }}>{gCopy.name}</span>
+                <span className="ah-num" style={{ color: q.alert ? '#fca5a5' : '#7dd3fc', fontWeight: 900 }}>
+                  {q.alert ? `🔥${q.label}` : q.label}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem' }}>
                 <button
                   type="button"
                   disabled={val <= 0}
                   onClick={() => gameState.adjustStaffAllocation(gKey, -1)}
                   className="ah-btn"
                   style={{
-                    width: '26px',
-                    height: '26px',
+                    width: '25px',
+                    height: '25px',
                     backgroundColor: 'rgba(255,255,255,0.1)',
                     color: 'var(--hud-text)',
                     border: '1px solid var(--hud-border)'
@@ -139,7 +192,7 @@ function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction,
                 >
                   <Minus size={12} />
                 </button>
-                <span className="ah-num" style={{ fontSize: '0.96rem', fontWeight: 900, minWidth: '14px', textAlign: 'center', color: 'var(--accent)' }}>
+                <span className="ah-num" style={{ fontSize: '0.94rem', fontWeight: 900, minWidth: '14px', textAlign: 'center', color: 'var(--accent)' }}>
                   {val}
                 </span>
                 <button
@@ -147,8 +200,8 @@ function CommanderControlsDock({ gameStateData, pendingAction, setPendingAction,
                   onClick={() => gameState.adjustStaffAllocation(gKey, 1)}
                   className="ah-btn"
                   style={{
-                    width: '26px',
-                    height: '26px',
+                    width: '25px',
+                    height: '25px',
                     backgroundColor: 'var(--accent)',
                     color: 'var(--accent-fg)'
                   }}
@@ -226,15 +279,44 @@ export default function CommandCenterUI() {
 
   const handle3DZonePlacement = (coords) => {
     if (!pendingAction) return;
-    const dist = Math.sqrt(Math.pow(coords.x - 50, 2) + Math.pow(coords.y - 50, 2));
-    let zone = 'cold';
-    if (dist < 16) zone = 'hot';
-    else if (dist < 34) zone = 'warm';
+    const zone = coords.zone || (coords.y < 34 ? 'hot' : coords.y < 74 ? 'warm' : 'cold');
     const bonus = pendingAction.zoneRule?.[zone] || 150;
-    gameState.processActionChecklist(pendingAction.id, bonus, coords);
+    gameState.processActionChecklist(pendingAction.id, bonus, coords, zone);
     setPendingAction(null);
     setPanelOpen(true);
   };
+
+  const emts = gameStateData.emts || [];
+  const metrics = gameStateData.metrics || {};
+  const staffAlloc = gameStateData.staffAllocation || { triage: 2, treatment: 2, transport: 2, totalPool: 6 };
+
+  // Role-Specific Top HUD live clinical KPIs
+  const triagedAll = patients.filter((p) => p.status !== 'unknown');
+  const triagedCorrect = triagedAll.filter((p) => p.status === p.trueTriageStatus).length;
+  const liveAccuracyPct = triagedAll.length > 0 ? Math.round((triagedCorrect / triagedAll.length) * 100) : 100;
+  const triageProgressPct = Math.round((triagedAll.length / Math.max(1, patients.length)) * 100);
+  const avgTriageSec =
+    (metrics.triageDecisionSecs || []).length > 0
+      ? Math.round(metrics.triageDecisionSecs.reduce((s, v) => s + v, 0) / metrics.triageDecisionSecs.length)
+      : null;
+
+  const alsIdle = emts.filter((e) => e.type === 'ALS' && e.status === 'idle').length;
+  const alsTotal = emts.filter((e) => e.type === 'ALS').length;
+  const blsIdle = emts.filter((e) => e.type === 'BLS' && e.status === 'idle').length;
+  const blsTotal = emts.filter((e) => e.type === 'BLS').length;
+  const redUnstable = byZone.red.filter((p) => !p.isStabilized).length;
+  const yellowUnstable = byZone.yellow.filter((p) => !p.isStabilized).length;
+  const stabilizedTotal = patients.filter((p) => p.isStabilized || p.transported).length;
+
+  const cmdOptZones = Object.values(metrics.zonePlacements || {}).filter((z) => z.optimal).length;
+  const cmdBottleneck =
+    byZone.unknown.length >= 4 && staffAlloc.triage <= 1
+      ? '⚠️ 熱區檢傷塞車'
+      : redUnstable + yellowUnstable >= 3 && staffAlloc.treatment <= 1
+        ? '⚠️ 處置區過載'
+        : activePatients.filter((p) => p.isStabilized || p.status === 'green').length >= 4 && staffAlloc.transport <= 1
+          ? '⚠️ 後送區塞車'
+          : null;
 
   const emtCapacityPct = Math.min(
     100,
@@ -248,12 +330,17 @@ export default function CommandCenterUI() {
         <Hsinchu3DStage
           gameStateData={gameStateData}
           selectedPatientId={selectedPatientId}
+          pendingAction={pendingAction}
           onPatientSelect={(pid) => {
             setSelectedPatientId(pid);
             setPanelOpen(true);
           }}
           onMapZoneClick={pendingAction ? handle3DZonePlacement : null}
-          onMegaphoneClick={() => gameState.processActionChecklist('action_megaphone')}
+          onMegaphoneClick={
+            playerRole === 'TRIAGE' || playerRole === 'COMMANDER'
+              ? () => gameState.processActionChecklist('action_megaphone')
+              : null
+          }
           rightControlsTop={eventBanner ? 156 : 104}
         />
       </div>
@@ -287,64 +374,107 @@ export default function CommandCenterUI() {
                   {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}
                 </span>
 
-                {/* Compact Live Ambulance Icons Strip (like reference top bar!) */}
+                {/* Role-Tailored Compact Live KPI Strip (Instead of Transport-only Ambulance Bar!) */}
                 <div
                   className="no-scrollbar"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '0.26rem',
+                    gap: '0.32rem',
                     paddingLeft: '0.38rem',
                     borderLeft: '1px solid var(--hud-border)',
                     overflowX: 'auto'
                   }}
                 >
-                  <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--hud-text)', whiteSpace: 'nowrap' }}>
-                    {manpower.parkedCars}台
-                  </span>
-                  {vehicles.slice(0, 5).map((v) => {
-                    const statusTxt = v.boarding
-                      ? '上車'
-                      : v.arriving
-                        ? '進場'
-                        : v.departed
-                          ? `${v.returnInSec}s`
-                          : '可派';
-                    const statusClr = v.boarding
-                      ? '#38bdf8'
-                      : v.arriving
-                        ? '#fde047'
-                        : v.departed
-                          ? '#94a3b8'
-                          : '#86efac';
-                    return (
-                      <span
-                        key={v.id}
-                        title={`${v.callsign}：${statusTxt}`}
-                        style={{
-                          display: 'inline-flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          lineHeight: 1,
-                          opacity: v.departed ? 0.45 : 1,
-                          fontSize: '0.68rem'
-                        }}
-                      >
-                        <span>🚑</span>
-                        <span
-                          className="ah-num"
-                          style={{
-                            fontSize: '0.52rem',
-                            fontWeight: 800,
-                            color: statusClr,
-                            marginTop: '1px'
-                          }}
-                        >
-                          {statusTxt}
-                        </span>
+                  {playerRole === 'TRIAGE' && (
+                    <>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: byZone.unknown.length > 0 ? '#7dd3fc' : '#86efac', whiteSpace: 'nowrap' }}>
+                        待檢 {byZone.unknown.length}
                       </span>
-                    );
-                  })}
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: liveAccuracyPct >= 85 ? '#86efac' : '#fca5a5', whiteSpace: 'nowrap' }}>
+                        準 {liveAccuracyPct}%
+                      </span>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+                        LSI {metrics.lsiPerformed || 0}
+                      </span>
+                    </>
+                  )}
+
+                  {playerRole === 'TREATMENT' && (
+                    <>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: redUnstable > 0 ? '#f87171' : '#86efac', whiteSpace: 'nowrap' }}>
+                        紅待穩 {redUnstable}
+                      </span>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+                        黃 {yellowUnstable}
+                      </span>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: '#86efac', whiteSpace: 'nowrap' }}>
+                        已穩 {stabilizedTotal}
+                      </span>
+                    </>
+                  )}
+
+                  {playerRole === 'COMMANDER' && (
+                    <>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: cmdOptZones >= 3 ? '#86efac' : '#fde047', whiteSpace: 'nowrap' }}>
+                        ICS設站 {cmdOptZones}/3
+                      </span>
+                      <span className="ah-num" style={{ fontSize: '0.7rem', fontWeight: 900, color: '#7dd3fc', whiteSpace: 'nowrap' }}>
+                        待檢{byZone.unknown.length}・待穩{redUnstable + yellowUnstable}
+                      </span>
+                    </>
+                  )}
+
+                  {playerRole === 'TRANSPORT' && (
+                    <>
+                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--hud-text)', whiteSpace: 'nowrap' }}>
+                        {manpower.parkedCars}台
+                      </span>
+                      {vehicles.slice(0, 5).map((v) => {
+                        const statusTxt = v.boarding
+                          ? '上車'
+                          : v.arriving
+                            ? '進場'
+                            : v.departed
+                              ? `${v.returnInSec}s`
+                              : '可派';
+                        const statusClr = v.boarding
+                          ? '#38bdf8'
+                          : v.arriving
+                            ? '#fde047'
+                            : v.departed
+                              ? '#94a3b8'
+                              : '#86efac';
+                        return (
+                          <span
+                            key={v.id}
+                            title={`${v.callsign}：${statusTxt}`}
+                            style={{
+                              display: 'inline-flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              lineHeight: 1,
+                              opacity: v.departed ? 0.45 : 1,
+                              fontSize: '0.68rem'
+                            }}
+                          >
+                            <span>🚑</span>
+                            <span
+                              className="ah-num"
+                              style={{
+                                fontSize: '0.52rem',
+                                fontWeight: 800,
+                                color: statusClr,
+                                marginTop: '1px'
+                              }}
+                            >
+                              {statusTxt}
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -407,42 +537,108 @@ export default function CommandCenterUI() {
               </div>
             </div>
 
-            {/* Row 2: Slim EMT Caregiver Load Bar (Matches Reference Top Bar!) */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
-              <span className="ah-num" style={{ color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
-                救護員 <strong style={{ color: 'var(--hud-text)' }}>{manpower.onSceneEmts}</strong> 名，照顧需要{' '}
-                <strong style={{ color: manpower.isShortage ? '#f87171' : 'var(--hud-text)' }}>{manpower.neededEmts}</strong> 名
-              </span>
-              <div
-                style={{
-                  flex: 1,
-                  height: '6px',
-                  borderRadius: '999px',
-                  backgroundColor: 'rgba(255,255,255,0.14)',
-                  overflow: 'hidden'
-                }}
-              >
+            {/* Row 2: Role-Tailored Clinical Progress / Resource Bar */}
+            {playerRole === 'TRIAGE' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
+                <span className="ah-num" style={{ color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
+                  檢傷進度 <strong style={{ color: 'var(--hud-text)' }}>{triagedAll.length}/{patients.length}</strong>
+                  {avgTriageSec !== null && (
+                    <> ・ 均速 <strong style={{ color: avgTriageSec <= 12 ? '#4ade80' : '#facc15' }}>{avgTriageSec}s</strong></>
+                  )}
+                </span>
+                <div style={{ flex: 1, height: '6px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.max(6, triageProgressPct)}%`, height: '100%', borderRadius: '999px', backgroundColor: '#38bdf8', transition: 'width 0.25s ease' }} />
+                </div>
+                <span className="ah-num" style={{ fontSize: '0.66rem', fontWeight: 900, color: (metrics.underTriageCount || 0) > 0 ? '#f87171' : '#4ade80', whiteSpace: 'nowrap' }}>
+                  {(metrics.underTriageCount || 0) > 0 ? `⚠️ 低估 ${metrics.underTriageCount}` : '✓ 零低估'}
+                </span>
+              </div>
+            )}
+
+            {playerRole === 'TREATMENT' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
+                <span className="ah-num" style={{ color: '#fde047', whiteSpace: 'nowrap' }}>
+                  ALS {alsIdle}/{alsTotal}
+                </span>
+                <span className="ah-num" style={{ color: '#7dd3fc', whiteSpace: 'nowrap' }}>
+                  BLS {blsIdle}/{blsTotal}
+                </span>
+                <div style={{ flex: 1, height: '6px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${Math.max(8, Math.round(((alsTotal + blsTotal - alsIdle - blsIdle) / Math.max(1, alsTotal + blsTotal)) * 100))}%`,
+                      height: '100%',
+                      borderRadius: '999px',
+                      backgroundColor: alsIdle === 0 && redUnstable > 0 ? '#f59e0b' : '#4ade80',
+                      transition: 'width 0.25s ease'
+                    }}
+                  />
+                </div>
+                <span className="ah-num" style={{ fontSize: '0.66rem', fontWeight: 900, color: '#86efac', whiteSpace: 'nowrap' }}>
+                  攔截紅傷 {metrics.interceptedUpgrades || 0}
+                </span>
+              </div>
+            )}
+
+            {playerRole === 'COMMANDER' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
+                <span className="ah-num" style={{ color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
+                  人力 檢<strong style={{ color: 'var(--hud-text)' }}>{staffAlloc.triage}</strong>/處<strong style={{ color: 'var(--hud-text)' }}>{staffAlloc.treatment}</strong>/運<strong style={{ color: 'var(--hud-text)' }}>{staffAlloc.transport}</strong>
+                </span>
+                <div style={{ flex: 1, height: '6px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${Math.max(12, Math.round((cmdOptZones / 3) * 100))}%`,
+                      height: '100%',
+                      borderRadius: '999px',
+                      backgroundColor: cmdBottleneck ? '#ef4444' : cmdOptZones >= 3 ? '#4ade80' : '#facc15',
+                      transition: 'width 0.25s ease'
+                    }}
+                  />
+                </div>
+                <span style={{ fontSize: '0.66rem', fontWeight: 900, color: cmdBottleneck ? '#f87171' : '#4ade80', whiteSpace: 'nowrap' }}>
+                  {cmdBottleneck || '✓ 三區暢通'}
+                </span>
+              </div>
+            )}
+
+            {playerRole === 'TRANSPORT' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', fontWeight: 800 }}>
+                <span className="ah-num" style={{ color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
+                  救護員 <strong style={{ color: 'var(--hud-text)' }}>{manpower.onSceneEmts}</strong> 名，照顧需要{' '}
+                  <strong style={{ color: manpower.isShortage ? '#f87171' : 'var(--hud-text)' }}>{manpower.neededEmts}</strong> 名
+                </span>
                 <div
                   style={{
-                    width: `${Math.max(8, emtCapacityPct)}%`,
-                    height: '100%',
+                    flex: 1,
+                    height: '6px',
                     borderRadius: '999px',
-                    backgroundColor: manpower.isShortage ? '#ef4444' : emtCapacityPct > 70 ? '#facc15' : '#4ade80',
-                    transition: 'width 0.25s ease'
+                    backgroundColor: 'rgba(255,255,255,0.14)',
+                    overflow: 'hidden'
                   }}
-                />
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(8, emtCapacityPct)}%`,
+                      height: '100%',
+                      borderRadius: '999px',
+                      backgroundColor: manpower.isShortage ? '#ef4444' : emtCapacityPct > 70 ? '#facc15' : '#4ade80',
+                      transition: 'width 0.25s ease'
+                    }}
+                  />
+                </div>
+                <span
+                  style={{
+                    fontSize: '0.66rem',
+                    fontWeight: 900,
+                    color: manpower.isShortage ? '#f87171' : '#4ade80',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {manpower.isShortage ? '⚠️ 吃緊' : '充裕'}
+                </span>
               </div>
-              <span
-                style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 900,
-                  color: manpower.isShortage ? '#f87171' : '#4ade80',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                {manpower.isShortage ? '⚠️ 吃緊' : '充裕'}
-              </span>
-            </div>
+            )}
           </header>
 
           {/* Compact Floating Radio / Causal Toast (Non-Blocking) */}
@@ -495,7 +691,9 @@ export default function CommandCenterUI() {
                 boxShadow: '0 4px 16px rgba(0,0,0,0.35)'
               }}
             >
-              <span>📍 請點擊 3D 地面設置【{(copy.actions[pendingAction.id] || pendingAction).title}】</span>
+              <span>
+                📍 請點 3D【{pendingAction.id === 'action_setup_treatment' ? '黃色暖區' : '藍色冷區'}】設置【{(copy.actions[pendingAction.id] || pendingAction).title}】
+              </span>
               <button
                 type="button"
                 onClick={() => setPendingAction(null)}

@@ -283,6 +283,7 @@ class StateManager {
       },
       dispatchHistory: [], // Logged for causal blame & AAR debrief!
       fleetTimeline: [], // [{ sec, parkedCars, shortage }] sampled for AAR timeline chart
+      bottleneckTimeline: [], // [{ sec, triageQ, treatQ, transportQ, bottleneck }] for Commander AAR
       keyMistakeInsight: null,
       triagePauseSec: 0,
       activeCrisis: null,
@@ -300,8 +301,39 @@ class StateManager {
         evacuatedCount: 0,
         carpoolCount: 0,
         mutualAidCalled: 0,
+        hospitalCommsCalled: 0,
         interceptedUpgrades: 0,
-        crisesResolved: 0
+        falseUpgrades: 0,
+        underTriageSpawned: 0,
+        crisesResolved: 0,
+        crisesSafeChoices: 0,
+        crisesRiskyChoices: 0,
+        // Triage Officer deep clinical metrics
+        triageCorrectCount: 0,
+        triageTotalCount: 0,
+        underTriageCount: 0,
+        overTriageCount: 0,
+        lsiMissedAirway: 0,
+        lsiMissedBleed: 0,
+        lsiDoneAirway: 0,
+        lsiDoneBleed: 0,
+        triageDecisionSecs: [],
+        megaphoneEvacCount: 0,
+        retriageUpgradeCount: 0,
+        // Treatment Officer deep clinical metrics
+        alsToRedCount: 0,
+        alsToYellowCount: 0,
+        blsToRedCount: 0,
+        blsToYellowCount: 0,
+        stabilizedRedCount: 0,
+        stabilizedYellowCount: 0,
+        emergencyKitSmartCount: 0,
+        emergencyKitWastedCount: 0,
+        // Commander ICS deep metrics
+        zonePlacements: {}, // { action_icp: { zone, optimal }, ... }
+        bottleneckSec: 0,
+        balancedSec: 0,
+        staffAdjustCount: 0
       },
       careerXp: this.getCareerXp(),
       playerCallsign: HistoryService.getActivePlayer(),
@@ -480,16 +512,33 @@ class StateManager {
     const count = role === 'COMMANDER' ? diffCfg.initialCount + 2 : diffCfg.initialCount;
     const guaranteedCats =
       role === 'TREATMENT'
-        ? ['red', 'red', 'yellow', 'yellow', 'red', 'green']
+        ? ['red', 'red', 'yellow', 'yellow', 'red', 'yellow', 'green']
         : role === 'TRANSPORT'
           ? ['red', 'yellow', 'yellow', 'green', 'green', 'green', 'red', 'black']
-          : ['red', 'yellow', 'green', 'green', 'red', 'black'];
+          : role === 'TRIAGE'
+            ? ['red', 'yellow', 'green', 'green', 'red', 'black', 'red', 'yellow']
+            : ['red', 'yellow', 'green', 'green', 'red', 'black'];
+
+    const templatesList = Array.isArray(patientTemplates) ? patientTemplates : (patientTemplates.default || []);
+    const airwayObstructTpl = templatesList.find((t) => t.airwayObstruction);
+    const massiveBleedTpl = templatesList.find((t) => t.hasMassiveBleed && !t.airwayObstruction);
+    const trueBlackTpl = templatesList.find((t) => t.category === 'black' && !t.airwayObstruction);
 
     for (let i = 0; i < count; i++) {
-      const tpl =
+      let tpl =
         i < guaranteedCats.length
           ? this._pickWeightedTemplate(guaranteedCats[i])
           : this._pickWeightedTemplate();
+
+      // Guarantee high-value clinical learning cases for Triage & Treatment officers!
+      if (role === 'TRIAGE') {
+        if (i === 0 && massiveBleedTpl) tpl = massiveBleedTpl;
+        else if (i === 4 && airwayObstructTpl) tpl = airwayObstructTpl;
+        else if (i === 5 && trueBlackTpl) tpl = trueBlackTpl;
+      } else if (role === 'TREATMENT') {
+        if (i === 0 && massiveBleedTpl) tpl = massiveBleedTpl;
+        else if (i === 1 && airwayObstructTpl) tpl = airwayObstructTpl;
+      }
 
       const p = new Patient(
         i + 1,
@@ -499,11 +548,13 @@ class StateManager {
         this.rng
       );
 
-      if (role === 'TREATMENT' && i < 4) {
-        if (p.trueTriageStatus === 'red' && i === 1) {
+      if (role === 'TREATMENT' && i < 6) {
+        // Place 2 Red + 3 Yellow (including 1-2 under-triaged latent Red!) directly onto Treatment Mats!
+        if (p.trueTriageStatus === 'red' && (i === 1 || i === 4)) {
           p.status = 'yellow';
           p.aiUnderTriaged = true;
           p.lastExpectedStatus = 'red';
+          this.state.metrics.underTriageSpawned += 1;
         } else {
           p.status = p.trueTriageStatus;
           p.lastExpectedStatus = p.trueTriageStatus;
@@ -512,6 +563,10 @@ class StateManager {
         p.status = p.trueTriageStatus;
         p.lastExpectedStatus = p.trueTriageStatus;
         if (i === 0 || i === 1) p.isStabilized = true;
+      } else if (role === 'COMMANDER' && i < 3) {
+        // Start Commander with an immediate live 3-stage pipeline (some triaged, some untriaged)
+        p.status = p.trueTriageStatus;
+        p.lastExpectedStatus = p.trueTriageStatus;
       }
 
       newPatients.push(p);
@@ -651,7 +706,7 @@ class StateManager {
     this._tickAiTeammates();
     this._recalcCoupledManpower();
 
-    // Sample fleet & shortage timeline every 2 seconds for AAR chart & share card
+    // Sample fleet, shortage & Commander 3-stage bottleneck timeline every 2 seconds
     const elapsedNow = Math.max(0, this.state.totalDuration - this.state.timeLeft);
     if (elapsedNow % 2 === 0) {
       const waitingUrgent = this.state.patients.some(
@@ -662,6 +717,30 @@ class StateManager {
         parkedCars: this.state.manpower.parkedCars,
         noCarDanger: this.state.manpower.parkedCars === 0 && waitingUrgent,
         shortage: this.state.manpower.isShortage
+      });
+
+      const triageQ = this.state.patients.filter((p) => !p.transported && p.status === 'unknown').length;
+      const treatQ = this.state.patients.filter(
+        (p) => !p.transported && !p.isStabilized && p.hp > 0 && (p.status === 'red' || p.status === 'yellow')
+      ).length;
+      const transportQ = this.state.patients.filter(
+        (p) => !p.transported && !p.assignedVehicleId && (p.isStabilized || p.status === 'green') && p.status !== 'black' && p.status !== 'unknown'
+      ).length;
+      const alloc = this.state.staffAllocation;
+      const triageStarved = triageQ >= 4 && alloc.triage <= 1;
+      const treatStarved = treatQ >= 3 && alloc.treatment <= 1;
+      const transportStarved = transportQ >= 4 && alloc.transport <= 1;
+      const hasBottleneck = triageStarved || treatStarved || transportStarved;
+      if (role === 'COMMANDER') {
+        if (hasBottleneck) this.state.metrics.bottleneckSec += 2;
+        else this.state.metrics.balancedSec += 2;
+      }
+      this.state.bottleneckTimeline.push({
+        sec: elapsedNow,
+        triageQ,
+        treatQ,
+        transportQ,
+        bottleneck: triageStarved ? 'triage' : treatStarved ? 'treatment' : transportStarved ? 'transport' : null
       });
     }
 
@@ -716,7 +795,9 @@ class StateManager {
           p.isStabilized = true;
           treatingEmt.status = 'idle';
           treatingEmt.patientId = null;
-          if (role === 'TREATMENT') this.state.score += 120;
+          if (p.trueTriageStatus === 'red') this.state.metrics.stabilizedRedCount += 1;
+          else if (p.trueTriageStatus === 'yellow') this.state.metrics.stabilizedYellowCount += 1;
+          if (role === 'TREATMENT') this.state.score += p.trueTriageStatus === 'red' ? 160 : 100;
           globalEvents.emit('PATIENT_STABILIZED', { patient: p });
         }
         return;
@@ -790,10 +871,11 @@ class StateManager {
             if (target.vitals.resp === 0 && target.vitals.airwayObstruction && role !== 'TREATMENT') {
               target.openAirway();
             }
-            if (role === 'TREATMENT' && target.trueTriageStatus === 'red' && this.rng() < 0.3) {
+            if (role === 'TREATMENT' && target.trueTriageStatus === 'red' && this.rng() < 0.35) {
               target.status = 'yellow';
               target.aiUnderTriaged = true;
               target.lastExpectedStatus = 'red';
+              this.state.metrics.underTriageSpawned += 1;
             } else {
               target.status = target.trueTriageStatus;
               target.lastExpectedStatus = target.trueTriageStatus;
@@ -947,9 +1029,10 @@ class StateManager {
     if (this.state.playerRole === 'TREATMENT') {
       const untriaged = this.state.patients.filter((p) => p.status === 'unknown').slice(0, 2);
       untriaged.forEach((p) => {
-        if (p.trueTriageStatus === 'red' && this.rng() < 0.35) {
+        if (p.trueTriageStatus === 'red' && this.rng() < 0.38) {
           p.status = 'yellow';
           p.aiUnderTriaged = true;
+          this.state.metrics.underTriageSpawned += 1;
         } else {
           p.status = p.trueTriageStatus;
         }
@@ -968,17 +1051,36 @@ class StateManager {
     if (!p || p.isStabilized || p.hp <= 0) return false;
 
     this.state.skillsCooldown.emergency_kit = 5;
+    const isSmart = p.status === 'red' || p.trueTriageStatus === 'red' || p.hp <= 68;
+    if (isSmart) {
+      this.state.metrics.emergencyKitSmartCount += 1;
+    } else {
+      this.state.metrics.emergencyKitWastedCount += 1;
+    }
+
     p.hp = Math.min(100, p.hp + 30);
-    this.state.score += 50;
+    this.state.score += isSmart ? 70 : 15;
     if (p.hp >= 100) {
       p.hp = 100;
       p.isStabilized = true;
+      if (p.trueTriageStatus === 'red') this.state.metrics.stabilizedRedCount += 1;
+      else if (p.trueTriageStatus === 'yellow') this.state.metrics.stabilizedYellowCount += 1;
       const emt = this.state.emts.find((e) => e.patientId === p.id);
       if (emt) {
         emt.status = 'idle';
         emt.patientId = null;
       }
       this.state.score += 100;
+    }
+    if (this.state.playerRole === 'TREATMENT' && !isSmart) {
+      globalEvents.emit('INCIDENT_EVENT', {
+        name: '輸液資源提示',
+        publicName: '急救包留給危急重傷更好！',
+        description: `#${p.id} 目前為高血量黃傷（HP>68%），建議將快速輸液包留給低血量紅傷！`,
+        publicDescription: `#${p.id} 血量還很高，把快速急救包留給快沒血的紅傷更有效喔！`,
+        type: 'WARNING',
+        value: 0
+      });
     }
     this.emitUpdate();
     return true;
@@ -988,21 +1090,31 @@ class StateManager {
     const p = this.state.patients.find((x) => x.id === patientId);
     if (!p || p.status === 'red') return;
 
-    p.status = 'red';
-    if (p.trueTriageStatus === 'red') {
+    const isTrulyRed = p.trueTriageStatus === 'red' || p.hasDeteriorated || p.aiUnderTriaged;
+    if (isTrulyRed) {
+      p.status = 'red';
       p.aiUnderTriaged = false;
       this.state.metrics.interceptedUpgrades += 1;
-      this.state.score += 150;
+      this.state.score += 180;
       globalEvents.emit('INCIDENT_EVENT', {
-        name: '攔截潛伏紅傷危急患者',
+        name: '✓ 成功攔截潛伏紅傷',
         publicName: '成功發現危急傷患！',
-        description: `將病患 #${p.id} 升級為紅傷優先搶救 (+150)`,
-        publicDescription: `及時把 #${p.id} 換成紅牌優先搶救 (+150)`,
+        description: `透過生命徵象複核，及時將 #${p.id}（呼吸 ${p.vitals.resp} / CRT ${p.vitals.crt}s）升級為紅傷搶救！(+180)`,
+        publicDescription: `你仔細看生命徵象，成功把 #${p.id} 換成紅牌優先搶救！(+180)`,
         type: 'BONUS',
-        value: 150
+        value: 180
       });
     } else {
-      this.state.score -= 50;
+      this.state.metrics.falseUpgrades += 1;
+      this.state.score -= 70;
+      globalEvents.emit('INCIDENT_EVENT', {
+        name: '⚠️ 過度升級（實為穩定黃傷）',
+        publicName: '這名傷患生命徵象穩定，維持黃牌即可',
+        description: `#${p.id} 呼吸 ${p.vitals.resp}/分、CRT ${p.vitals.crt}s 且意識清醒，不符合紅傷標準，勿佔用紅區資源！(-70)`,
+        publicDescription: `#${p.id} 呼吸和循環都穩定，維持黃牌就好，避免佔用紅區資源！(-70)`,
+        type: 'PENALTY',
+        value: -70
+      });
     }
     this._recalcCoupledManpower();
     this.emitUpdate();
@@ -1039,6 +1151,7 @@ class StateManager {
     } else if (delta < 0 && alloc[group] > 0) {
       alloc[group] -= 1;
     }
+    this.state.metrics.staffAdjustCount += 1;
     this.emitUpdate();
   }
 
@@ -1050,9 +1163,30 @@ class StateManager {
     this.state.score += choice.scoreDelta;
     this.state.metrics.crisesResolved += 1;
     if (choice.effect === 'SAFE_PAUSE') {
+      this.state.metrics.crisesSafeChoices += 1;
       this.state.triagePauseSec = 4;
+      globalEvents.emit('INCIDENT_EVENT', {
+        name: '✓ 指揮官安全決策',
+        publicName: '安全第一決策正確！',
+        description: `完成【${crisis.name}】安全處置（+${choice.scoreDelta}），確保全體救護與搜救人員零二次傷害！`,
+        publicDescription: `正確避開二次危險（+${choice.scoreDelta}），保護好現場隊員安全！`,
+        type: 'BONUS',
+        value: choice.scoreDelta
+      });
     } else if (choice.effect === 'RISKY_RUSH') {
+      this.state.metrics.crisesRiskyChoices += 1;
+      if (!this.state.keyMistakeInsight) {
+        this.state.keyMistakeInsight = `${this._formatElapsedTimestamp()} 面對【${crisis.name}】未優先確保現場安全而強行冒進，造成二次風險與額外傷患。`;
+      }
       this.spawnPatients(1);
+      globalEvents.emit('INCIDENT_EVENT', {
+        name: '⚠️ 冒進指揮風險警示',
+        publicName: '太冒險了！造成額外危險！',
+        description: `未執行安全管制強行推進，現場新增 1 名受波及傷患 (${choice.scoreDelta})！`,
+        publicDescription: `沒有先避開危險導致現場多出 1 位受傷者 (${choice.scoreDelta})！`,
+        type: 'PENALTY',
+        value: choice.scoreDelta
+      });
     }
     this.state.activeCrisis = null;
     this.emitUpdate();
@@ -1063,9 +1197,13 @@ class StateManager {
     if (!p) return null;
 
     if (lsiType === 'airway') {
+      const wasUnopened = !p.vitals.airwayOpened;
       const resumed = p.openAirway();
-      this.state.metrics.lsiPerformed += 1;
-      if (resumed) this.state.score += 80;
+      if (wasUnopened) {
+        this.state.metrics.lsiPerformed += 1;
+        this.state.metrics.lsiDoneAirway += 1;
+      }
+      if (resumed) this.state.score += 100;
       this.emitUpdate();
       return { type: 'airway', resumed };
     }
@@ -1074,7 +1212,8 @@ class StateManager {
       const applied = p.applyTourniquet();
       if (applied) {
         this.state.metrics.lsiPerformed += 1;
-        this.state.score += 60;
+        this.state.metrics.lsiDoneBleed += 1;
+        this.state.score += 80;
         this.emitUpdate();
       }
       return { type: 'tourniquet', applied };
@@ -1082,13 +1221,28 @@ class StateManager {
     return null;
   }
 
-  processTriage(patientId, selectedColor) {
+  processTriage(patientId, selectedColor, assessDurationSec = null) {
     const p = this.state.patients.find((x) => x.id === patientId);
     if (!p) return;
 
+    const PRIORITY_ORDER = { red: 3, yellow: 2, green: 1, black: 0 };
     const oldStatus = p.status;
     const expectedNow = p.trueTriageStatus;
     const oldIsCorrect = oldStatus === 'unknown' ? null : p.lastExpectedStatus === oldStatus;
+
+    // Check clinical LSI omissions BEFORE committing tag!
+    let lsiOmissionReason = null;
+    if (oldStatus === 'unknown') {
+      if ((p.vitals.resp === 0 || p.vitals.initialApnea) && !p.vitals.airwayOpened) {
+        this.state.metrics.lsiMissedAirway += 1;
+        lsiOmissionReason = p.vitals.airwayObstruction
+          ? '無呼吸未先「暢通呼吸道」，險將可救活的舌根阻塞紅傷誤判黑牌！'
+          : '無呼吸傷患依 START 原則須先執行「暢通呼吸道」確認無自發呼吸才可判黑！';
+      } else if (p.vitals.hasMassiveBleed && !p.vitals.tourniquetApplied) {
+        this.state.metrics.lsiMissedBleed += 1;
+        lsiOmissionReason = '動脈大出血未先「綁止血帶」即貼牌，傷患將持續失血惡化！';
+      }
+    }
 
     p.status = selectedColor;
     p.lastExpectedStatus = expectedNow;
@@ -1098,7 +1252,45 @@ class StateManager {
       timeLeft: this.state.timeLeft
     });
 
+    if (oldStatus === 'unknown') {
+      this.state.metrics.triageTotalCount += 1;
+      if (typeof assessDurationSec === 'number' && assessDurationSec > 0 && assessDurationSec < 120) {
+        this.state.metrics.triageDecisionSecs.push(Math.round(assessDurationSec));
+      }
+    }
+
     const newIsCorrect = expectedNow === selectedColor;
+    const isUnderTriage = (PRIORITY_ORDER[selectedColor] ?? 0) < (PRIORITY_ORDER[expectedNow] ?? 0);
+    const isOverTriage = (PRIORITY_ORDER[selectedColor] ?? 0) > (PRIORITY_ORDER[expectedNow] ?? 0);
+
+    // Clinical coaching message explaining WHY
+    let clinicalReason = '';
+    if (!newIsCorrect) {
+      if (isUnderTriage) {
+        if (oldStatus === 'unknown') this.state.metrics.underTriageCount += 1;
+        clinicalReason =
+          expectedNow === 'red'
+            ? `嚴重低估！呼吸 ${p.vitals.resp}/分、CRT ${p.vitals.crt}s 屬危急紅傷（低估致命）`
+            : `低估傷勢！無法行走且生命徵象穩定應判黃傷`;
+        if (!this.state.keyMistakeInsight && this.state.playerRole === 'TRIAGE') {
+          this.state.keyMistakeInsight = `${this._formatElapsedTimestamp()} 檢傷低估 #${p.id}（實為${expectedNow === 'red' ? '紅傷' : '黃傷'}卻判為${selectedColor}），危急傷患恐延誤處置！`;
+        }
+      } else if (isOverTriage) {
+        if (oldStatus === 'unknown') this.state.metrics.overTriageCount += 1;
+        clinicalReason =
+          expectedNow === 'green'
+            ? `過度檢傷！可自行行走直接判綠傷，避免佔用重傷資源`
+            : expectedNow === 'yellow'
+              ? `過度檢傷！呼吸≤30、CRT≤2s 且意識清醒應判黃傷`
+              : `過度檢傷！開呼吸道後仍無呼吸應判黑傷`;
+      }
+    } else {
+      if (oldStatus === 'unknown') this.state.metrics.triageCorrectCount += 1;
+      if (oldStatus === 'yellow' && selectedColor === 'red' && p.hasDeteriorated) {
+        this.state.metrics.retriageUpgradeCount += 1;
+      }
+    }
+
     if (newIsCorrect) {
       this.state.combo += 1;
       this.state.maxCombo = Math.max(this.state.maxCombo, this.state.combo);
@@ -1107,31 +1299,47 @@ class StateManager {
     }
 
     const comboBonus = newIsCorrect && this.state.combo >= 3 ? Math.min(120, (this.state.combo - 2) * 30) : 0;
+    const lsiPenalty = lsiOmissionReason ? -60 : 0;
+    const speedBonus = newIsCorrect && typeof assessDurationSec === 'number' && assessDurationSec <= 10 ? 40 : 0;
 
     if (oldIsCorrect === null) {
       if (newIsCorrect) {
-        this.state.score += 200 + comboBonus;
-        globalEvents.emit('TRIAGE_CORRECT', { patient: p, bonus: 200 + comboBonus, combo: this.state.combo });
+        const gained = 200 + comboBonus + speedBonus + lsiPenalty;
+        this.state.score += gained;
+        globalEvents.emit('TRIAGE_CORRECT', {
+          patient: p,
+          bonus: gained,
+          combo: this.state.combo,
+          warning: lsiOmissionReason,
+          fastBonus: speedBonus > 0
+        });
       } else {
-        this.state.score -= 100;
-        globalEvents.emit('TRIAGE_INCORRECT', { patient: p, penalty: -100 });
+        // Under-triage hurts more clinically (-160) than Over-triage (-70)!
+        const pen = (isUnderTriage ? -160 : -70) + lsiPenalty;
+        this.state.score += pen;
+        globalEvents.emit('TRIAGE_INCORRECT', {
+          patient: p,
+          penalty: pen,
+          reason: lsiOmissionReason || clinicalReason,
+          isUnderTriage
+        });
       }
     } else if (oldIsCorrect && !newIsCorrect) {
-      this.state.score -= 300;
-      globalEvents.emit('TRIAGE_INCORRECT', { patient: p, penalty: -300 });
+      this.state.score -= 220;
+      globalEvents.emit('TRIAGE_INCORRECT', { patient: p, penalty: -220, reason: clinicalReason, isUnderTriage });
     } else if (!oldIsCorrect && newIsCorrect) {
-      this.state.score += 300 + comboBonus;
-      globalEvents.emit('TRIAGE_CORRECT', { patient: p, bonus: 300 + comboBonus, combo: this.state.combo });
+      this.state.score += 260 + comboBonus;
+      globalEvents.emit('TRIAGE_CORRECT', { patient: p, bonus: 260 + comboBonus, combo: this.state.combo });
     } else {
       if (newIsCorrect) globalEvents.emit('TRIAGE_CORRECT', { patient: p, bonus: 0, combo: this.state.combo });
-      else globalEvents.emit('TRIAGE_INCORRECT', { patient: p, penalty: 0 });
+      else globalEvents.emit('TRIAGE_INCORRECT', { patient: p, penalty: 0, reason: clinicalReason, isUnderTriage });
     }
 
     this._recalcCoupledManpower();
     this.emitUpdate();
   }
 
-  processActionChecklist(actionId, placementBonus = 0, coords = null) {
+  processActionChecklist(actionId, placementBonus = 0, coords = null, placedZone = null) {
     if (actionId === 'action_request_als') {
       this.requestMutualAidFleet();
       return;
@@ -1141,10 +1349,75 @@ class StateManager {
     if (!action) return;
 
     if (coords) {
+      const optimalZone =
+        actionId === 'action_setup_treatment' ? 'warm' : 'cold';
+      const actualZone = placedZone || 'cold';
+      const isOptimal = actualZone === optimalZone;
+      const isDangerHot = actualZone === 'hot';
+
       this.state.tacticalAssets = [
         ...this.state.tacticalAssets.filter((a) => a.id !== actionId),
-        { id: actionId, x: coords.x, y: coords.y, type: actionId }
+        {
+          id: actionId,
+          x: coords.x,
+          y: coords.y,
+          worldX: coords.worldX,
+          worldZ: coords.worldZ,
+          zone: actualZone,
+          optimal: isOptimal,
+          type: actionId
+        }
       ];
+      this.state.metrics.zonePlacements[actionId] = {
+        zone: actualZone,
+        optimalZone,
+        optimal: isOptimal,
+        dangerHot: isDangerHot
+      };
+
+      const zoneNames = { hot: '紅區（熱區）', warm: '黃區（暖區）', cold: '藍區（冷區）' };
+      const optName = zoneNames[optimalZone];
+      const actName = zoneNames[actualZone];
+
+      const alreadyAwarded = Boolean(this.state.actionChecklist[actionId]);
+      this.state.actionChecklist[actionId] = isOptimal ? 'success' : 'suboptimal';
+
+      if (isDangerHot) {
+        const pen = alreadyAwarded ? -40 : -80;
+        this.state.score += pen;
+        if (!this.state.keyMistakeInsight) {
+          this.state.keyMistakeInsight = `${this._formatElapsedTimestamp()} 將【${action.title}】誤設於高危害熱區，違反 ICS 安全分區原則（應設於${optName}）！`;
+        }
+        globalEvents.emit('INCIDENT_EVENT', {
+          name: '⚠️ 設站安全違規（誤入熱區）',
+          publicName: '太靠近危險熱區了！',
+          description: `【${action.title}】設於${actName}易遭二次危害，請重新點擊${optName}設置！(${pen})`,
+          publicDescription: `把【${action.title}】放在危險區太危險了，請改點${optName}重新設置！(${pen})`,
+          type: 'PENALTY',
+          value: pen
+        });
+      } else {
+        const earned = alreadyAwarded
+          ? isOptimal
+            ? 80
+            : 0
+          : (action.bonus || 100) + placementBonus;
+        this.state.score += earned;
+        globalEvents.emit('INCIDENT_EVENT', {
+          name: isOptimal ? '✓ ICS 分區設站精準' : '⚠️ 分區尚可優化',
+          publicName: isOptimal ? '設站位置完美！' : '位置可用但還能更好',
+          description: isOptimal
+            ? `【${action.title}】精準設於${actName}！(+${earned})`
+            : `【${action.title}】設於${actName}（最佳建議：${optName}，可隨時重設）(+${earned})`,
+          publicDescription: isOptimal
+            ? `【${action.title}】放在最安全的${actName}！(+${earned})`
+            : `【${action.title}】放在${actName}，移到${optName}效率更高！(+${earned})`,
+          type: isOptimal ? 'BONUS' : 'WARNING',
+          value: earned
+        });
+      }
+      this.emitUpdate();
+      return;
     }
 
     if (action.isCooldownAction) {
@@ -1160,6 +1433,7 @@ class StateManager {
             collected++;
           }
         });
+        this.state.metrics.megaphoneEvacCount += collected;
         const bonus = collected * 60;
         this.state.score += bonus;
         this._recalcCoupledManpower();
@@ -1178,17 +1452,31 @@ class StateManager {
           value: bonus
         });
         this.emitUpdate();
+        return;
+      }
+
+      if (actionId === 'action_hospital_comms') {
+        this.state.metrics.hospitalCommsCalled += 1;
+        this.state.skillsCooldown.hosp_comms = 26;
+        this.state.hospitals.forEach((h) => {
+          if (h.acceptsRed) h.redCap += 2;
+          h.yellowCap += 2;
+        });
+        const earned = 180;
+        this.state.score += earned;
+        this.state.actionChecklist[actionId] = 'success';
+        globalEvents.emit('INCIDENT_EVENT', {
+          name: '✓ 責任醫院 333 動員擴床',
+          publicName: '大醫院啟動緊急擴床！',
+          description: `已通報大新竹責任醫院啟動大量傷病患 333 機制，各院重傷／黃傷床位各 +2！(+${earned})`,
+          publicDescription: `通知大醫院多開緊急床位成功，各院收治能量大幅提升！(+${earned})`,
+          type: 'BONUS',
+          value: earned
+        });
+        this.emitUpdate();
+        return;
       }
       return;
-    }
-
-    if (actionId === 'action_hospital_comms') {
-      if (this.state.skillsCooldown.hosp_comms > 0) return;
-      this.state.skillsCooldown.hosp_comms = 26;
-      this.state.hospitals.forEach((h) => {
-        if (h.acceptsRed) h.redCap += 2;
-        h.yellowCap += 2;
-      });
     }
 
     const alreadyAwarded = Boolean(this.state.actionChecklist[actionId]);
@@ -1329,21 +1617,64 @@ class StateManager {
     this.emitUpdate();
   }
 
-  assignEmt(emtId, patientId) {
+  assignEmt(emtId, patientId, byPlayer = false) {
     const emt = this.state.emts.find((e) => e.id === emtId);
     const patient = this.state.patients.find((p) => p.id === patientId);
     if (!emt || !patient || patient.isStabilized || patient.hp <= 0 || patient.status === 'black') return;
     emt.status = 'busy';
     emt.patientId = patientId;
+
+    if (byPlayer && this.state.playerRole === 'TREATMENT') {
+      const isRed = patient.status === 'red' || patient.trueTriageStatus === 'red';
+      const hasRedWaiting = this.state.patients.some(
+        (x) => !x.transported && !x.isStabilized && x.hp > 0 && x.status === 'red' && !this.state.emts.some((e) => e.patientId === x.id)
+      );
+      if (emt.type === 'ALS') {
+        if (isRed) {
+          this.state.metrics.alsToRedCount += 1;
+          this.state.score += 40;
+        } else {
+          this.state.metrics.alsToYellowCount += 1;
+          if (hasRedWaiting) {
+            this.state.score -= 30;
+            globalEvents.emit('INCIDENT_EVENT', {
+              name: '⚠️ ALS 人力分級提醒',
+              publicName: '高級救護員優先給紅傷！',
+              description: `紅區仍有重傷等待處置，建議將高級 ALS 優先配給紅傷，黃傷改派 BLS 照護！`,
+              publicDescription: `紅區還有危急重傷！建議把高級救護員（ALS）留給紅牌，黃牌派 BLS 即可！`,
+              type: 'WARNING',
+              value: 0
+            });
+          }
+        }
+      } else {
+        if (isRed) this.state.metrics.blsToRedCount += 1;
+        else {
+          this.state.metrics.blsToYellowCount += 1;
+          this.state.score += 25;
+        }
+      }
+    }
     this.emitUpdate();
   }
 
-  assignBestAvailableEmt(patientId) {
+  assignEmtByType(patientId, preferredType = 'ALS') {
+    const chosen = this.state.emts.find((e) => e.status === 'idle' && e.type === preferredType);
+    if (chosen) {
+      this.assignEmt(chosen.id, patientId, true);
+      return chosen;
+    }
+    return null;
+  }
+
+  assignBestAvailableEmt(patientId, byPlayer = false) {
+    const patient = this.state.patients.find((p) => p.id === patientId);
     const idleAls = this.state.emts.find((e) => e.status === 'idle' && e.type === 'ALS');
     const idleBls = this.state.emts.find((e) => e.status === 'idle' && e.type === 'BLS');
-    const chosen = idleAls || idleBls;
+    const preferBls = patient && patient.status === 'yellow' && idleBls;
+    const chosen = preferBls ? idleBls : idleAls || idleBls;
     if (chosen) {
-      this.assignEmt(chosen.id, patientId);
+      this.assignEmt(chosen.id, patientId, byPlayer);
       return chosen;
     }
     return null;

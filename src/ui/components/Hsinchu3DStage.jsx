@@ -1365,6 +1365,21 @@ function getCameraPresets(isPortrait) {
       pos: isPortrait ? [0, 39, 27] : [0, 29, 30],
       target: isPortrait ? [0, 0.2, 2.2] : [0, 0.4, 1.4]
     },
+    TRIAGE_VIEW: {
+      label: '檢傷視角',
+      pos: isPortrait ? [0, 22, 6.8] : [0, 17, 7.2],
+      target: [0, 0.7, -7.2]
+    },
+    TREATMENT_VIEW: {
+      label: '處置視角',
+      pos: isPortrait ? [0, 20.5, 16.2] : [0, 15.5, 15.6],
+      target: [0, 0.5, 3.6]
+    },
+    COMMAND_VIEW: {
+      label: '指揮沙盤',
+      pos: isPortrait ? [0, 46, 22] : [0, 35, 22],
+      target: [0, 0.2, -0.5]
+    },
     HOTZONE: {
       label: '熱區',
       pos: [-6, 16, 4],
@@ -1383,11 +1398,110 @@ function getCameraPresets(isPortrait) {
   };
 }
 
-const PRESET_KEYS = ['OVERVIEW', 'MEDICAL', 'HOTZONE', 'STAGING'];
+function getDefaultPresetForRole(role) {
+  if (role === 'TRIAGE') return 'TRIAGE_VIEW';
+  if (role === 'TREATMENT') return 'TREATMENT_VIEW';
+  if (role === 'COMMANDER') return 'COMMAND_VIEW';
+  return 'OVERVIEW';
+}
+
+const PRESET_KEYS = ['OVERVIEW', 'TRIAGE_VIEW', 'TREATMENT_VIEW', 'COMMAND_VIEW', 'STAGING'];
+
+/**
+ * Authentic ICS Spatial Zone Classifier aligned 1:1 with the 3D Hsinchu Diorama:
+ * - HOT ZONE (紅區熱區): North disaster wreckage & immediate clearing (z < -4.6, |x| < 12.5)
+ * - WARM ZONE (黃區暖區): Central treatment mat corridor (-4.6 <= z <= 7.2, |x| <= 9.6)
+ * - COLD ZONE (藍區冷區): South staging road (z > 7.2) & West/East outer safe aprons (|x| > 9.6)
+ */
+export function classifyWorldZone(x, z) {
+  if (z < -4.6 && Math.abs(x) < 12.5) return 'hot';
+  if (z >= -4.6 && z <= 7.2 && Math.abs(x) <= 9.6) return 'warm';
+  return 'cold';
+}
+
+function makeZoneBandMesh(w, d, fillRgba, borderHex, labelText) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = fillRgba;
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = borderHex;
+  ctx.lineWidth = 10;
+  ctx.setLineDash([22, 14]);
+  ctx.strokeRect(8, 8, 496, 240);
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,0.85)';
+  ctx.shadowBlur = 8;
+  ctx.font = '900 34px "PingFang TC", "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(labelText, 256, 44);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const geo = new THREE.PlaneGeometry(w, d);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+function makeEmtRoleBadge(label, bgHex, fgHex = '#ffffff') {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bgHex;
+  ctx.beginPath();
+  ctx.roundRect(10, 12, 108, 40, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = fgHex;
+  ctx.font = '900 24px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 64, 33);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  sp.scale.set(1.15, 0.56, 1);
+  sp.position.set(0, 2.25, 0);
+  return sp;
+}
+
+function drawCommanderSectionPlate(canvas, title, staffCount, queueLabel, isAlert) {
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 280, 96);
+  ctx.fillStyle = isAlert ? 'rgba(185, 28, 28, 0.92)' : 'rgba(15, 23, 42, 0.84)';
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 264, 72, 18);
+  ctx.fill();
+  ctx.strokeStyle = isAlert ? '#fca5a5' : '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.fillStyle = isAlert ? '#fef08a' : '#7dd3fc';
+  ctx.font = '900 22px "PingFang TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${title}・${staffCount}組`, 140, 36);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 20px "PingFang TC", monospace';
+  ctx.fillText(queueLabel, 140, 64);
+}
 
 export default function Hsinchu3DStage({
   gameStateData,
   selectedPatientId,
+  pendingAction = null,
   onPatientSelect,
   onVehicleSelect,
   onMapZoneClick,
@@ -1395,6 +1509,7 @@ export default function Hsinchu3DStage({
   rightControlsTop = 104
 }) {
   const { style, isClay, copy } = useSkin();
+  const playerRole = gameStateData?.playerRole || 'TRIAGE';
   const mountRef = useRef(null);
   const engineRef = useRef(null);
   const callbacksRef = useRef({ onPatientSelect, onVehicleSelect, onMapZoneClick });
@@ -1403,7 +1518,10 @@ export default function Hsinchu3DStage({
   const [webglFailed, setWebglFailed] = useState(false);
   const [modelsReady, setModelsReady] = useState(false);
   const [weatherMode, setWeatherMode] = useState('day');
-  const [activePreset, setActivePreset] = useState('OVERVIEW');
+  const [activePreset, setActivePreset] = useState(() => getDefaultPresetForRole(playerRole));
+  const [showTacticalOverlay, setShowTacticalOverlay] = useState(true);
+  const lastRoleRef = useRef(playerRole);
+  const lastFocusedPatientRef = useRef(null);
 
   // 1. Initialize Three.js Cinema Diorama Engine + Stream Blender GLBs & Poly Haven PBR Maps
   useEffect(() => {
@@ -1446,11 +1564,13 @@ export default function Hsinchu3DStage({
     scene.environment = envRT.texture;
     scene.environmentIntensity = isClay ? 0.36 : 0.26;
 
+    const initialPresetKey = getDefaultPresetForRole(playerRole);
+    const initialPreset = presetsInit[initialPresetKey] || presetsInit.OVERVIEW;
     const camera = new THREE.PerspectiveCamera(34, wInit / hInit, 0.5, 220);
-    camera.position.set(...presetsInit.OVERVIEW.pos);
+    camera.position.set(...initialPreset.pos);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(...presetsInit.OVERVIEW.target);
+    controls.target.set(...initialPreset.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minPolarAngle = 0.25;
@@ -1578,6 +1698,48 @@ export default function Hsinchu3DStage({
     const haloGeo = new THREE.PlaneGeometry(2.35, 2.35);
     haloGeo.rotateX(-Math.PI / 2);
 
+    // 3D ICS Hot / Warm / Cold Tactical Zone Overlay (for Commander!)
+    const tacticalZonesGroup = new THREE.Group();
+    const hotBand = makeZoneBandMesh(24.6, 9.6, 'rgba(220, 38, 38, 0.24)', '#f87171', '🔥 熱區 HOT ZONE（高危害・禁設指揮站）');
+    hotBand.position.set(0, 0.045, -9.6);
+    const warmBand = makeZoneBandMesh(19.2, 11.8, 'rgba(234, 179, 8, 0.16)', '#facc15', '⚕️ 暖區 WARM ZONE（適合設處置區）');
+    warmBand.position.set(0, 0.042, 1.3);
+    const coldSouthBand = makeZoneBandMesh(32.0, 8.6, 'rgba(14, 165, 233, 0.18)', '#38bdf8', '🛡️ 冷區 COLD ZONE（適合 ICP ／ 車輛集結區）');
+    coldSouthBand.position.set(0, 0.04, 11.6);
+    const coldWestBand = makeZoneBandMesh(8.0, 15.0, 'rgba(14, 165, 233, 0.18)', '#38bdf8', '🛡️ 冷區上風處');
+    coldWestBand.position.set(-13.8, 0.04, 0.0);
+    tacticalZonesGroup.add(hotBand, warmBand, coldSouthBand, coldWestBand);
+    tacticalZonesGroup.visible = false;
+    scene.add(tacticalZonesGroup);
+
+    // 3D Placed Facility Beacons (ICP / Treatment / Staging)
+    const tacticalMarkersGroup = new THREE.Group();
+    scene.add(tacticalMarkersGroup);
+
+    // 3D Floating Section Bottleneck Plates for Commander
+    const cmdSectionBadges = {};
+    [
+      { key: 'triage', pos: [0, 4.6, -8.8] },
+      { key: 'treatment', pos: [0, 4.4, 3.8] },
+      { key: 'transport', pos: [0, 4.4, 11.4] }
+    ].forEach((def) => {
+      const cv = document.createElement('canvas');
+      cv.width = 280;
+      cv.height = 96;
+      const tx = new THREE.CanvasTexture(cv);
+      tx.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, depthTest: false }));
+      sp.scale.set(5.4, 1.85, 1);
+      sp.position.set(...def.pos);
+      sp.visible = false;
+      scene.add(sp);
+      cmdSectionBadges[def.key] = { sprite: sp, canvas: cv, tex: tx };
+    });
+
+    // Clinical ring geometry (Arterial bleed / Airway / Deterioration / Active Care)
+    const clinicalRingGeo = new THREE.RingGeometry(0.85, 1.15, 28);
+    clinicalRingGeo.rotateX(-Math.PI / 2);
+
     const patientNodes = new Map();
     const vehicleNodes = new Map();
     const emtPool = [];
@@ -1652,7 +1814,14 @@ export default function Hsinchu3DStage({
           const pt = groundHits[0].point;
           const pctX = Math.max(5, Math.min(95, ((pt.x + 20) / 40) * 100));
           const pctY = Math.max(5, Math.min(95, ((pt.z + 15) / 30) * 100));
-          callbacksRef.current.onMapZoneClick({ x: pctX, y: pctY });
+          const zone = classifyWorldZone(pt.x, pt.z);
+          callbacksRef.current.onMapZoneClick({
+            x: pctX,
+            y: pctY,
+            worldX: pt.x,
+            worldZ: pt.z,
+            zone
+          });
         }
       }
     };
@@ -1784,8 +1953,8 @@ export default function Hsinchu3DStage({
         // Drive real skeletal AnimationMixer + Wheeled Spring Gurney (彈動擔架床) Choreography!
         if (node.isRigged && node.actor) {
           node.actor.mixer.update(dt);
-          if (node.pose === 'sitting') {
-            // Ambulatory Green Patient: walks on own two feet -> sits naturally on green tarp!
+          if (node.pose === 'sitting' || node.pose === 'standing') {
+            // Ambulatory Green / Walking-Wounded Patient: stands or walks on own two feet -> sits naturally on green tarp!
             releaseCarrierPair(node);
             if (node.stretcherMesh) {
               node.stretcherMesh.visible = false;
@@ -1795,7 +1964,7 @@ export default function Hsinchu3DStage({
             node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
             if (isMoving) {
               node.actor.fadeTo('Walk', 0.18, speed / 2.25);
-            } else if (node.isBoarding) {
+            } else if (node.isBoarding || node.pose === 'standing') {
               node.actor.fadeTo('Idle', 0.2, 1.0);
             } else {
               node.actor.fadeTo('SitIdle', 0.28, 1.0);
@@ -1868,6 +2037,10 @@ export default function Hsinchu3DStage({
         if (node.haloMesh.visible) {
           const pulse = 1 + Math.sin(t * 5) * 0.08;
           node.haloMesh.scale.set(pulse, 1, pulse);
+        }
+        if (node.clinicalRingMesh && node.clinicalRingMesh.visible) {
+          const cPulse = 1 + Math.sin(t * 7.5 + pid) * 0.13;
+          node.clinicalRingMesh.scale.set(cPulse, 1, cPulse);
         }
       });
 
@@ -2119,6 +2292,10 @@ export default function Hsinchu3DStage({
       releaseCarrierPair,
       haloGeo,
       haloTex,
+      clinicalRingGeo,
+      tacticalZonesGroup,
+      tacticalMarkersGroup,
+      cmdSectionBadges,
       kit: null,
       isClay
     };
@@ -2157,6 +2334,13 @@ export default function Hsinchu3DStage({
         } else {
           emtGroup.add(cloneModel(kit.human_emt_kneel));
         }
+        const alsBadge = makeEmtRoleBadge('ALS', '#d97706', '#ffffff');
+        const blsBadge = makeEmtRoleBadge('BLS', '#0284c7', '#ffffff');
+        alsBadge.visible = false;
+        blsBadge.visible = false;
+        emtGroup.add(alsBadge, blsBadge);
+        emtGroup.userData.alsBadge = alsBadge;
+        emtGroup.userData.blsBadge = blsBadge;
         emtGroup.add(createContactShadow(1.05, 1.05, 0.5));
         emtGroup.visible = false;
         scene.add(emtGroup);
@@ -2240,8 +2424,127 @@ export default function Hsinchu3DStage({
     const eng = engineRef.current;
     if (!eng || !eng.kit || !gameStateData || !modelsReady) return;
 
-    const { patients = [], vehicles = [], manpower = {}, currentScenario = {} } = gameStateData;
-    const { patientNodes, vehicleNodes, emtPool, sceneStrobes, releaseCarrierPair, scene, disasterHolder, haloGeo, haloTex, kit } = eng;
+    const {
+      patients = [],
+      vehicles = [],
+      emts = [],
+      manpower = {},
+      currentScenario = {},
+      tacticalAssets = [],
+      staffAllocation = { triage: 2, treatment: 2, transport: 2 }
+    } = gameStateData;
+    const role = gameStateData.playerRole || 'TRIAGE';
+    const {
+      patientNodes,
+      vehicleNodes,
+      emtPool,
+      sceneStrobes,
+      releaseCarrierPair,
+      scene,
+      disasterHolder,
+      haloGeo,
+      haloTex,
+      clinicalRingGeo,
+      tacticalZonesGroup,
+      tacticalMarkersGroup,
+      cmdSectionBadges,
+      kit
+    } = eng;
+
+    // Auto-switch camera smoothly whenever the active role changes!
+    if (lastRoleRef.current !== role) {
+      lastRoleRef.current = role;
+      const targetPreset = getDefaultPresetForRole(role);
+      const container = mountRef.current;
+      const isPortrait = container ? container.clientWidth / Math.max(1, container.clientHeight) < 0.88 : true;
+      const pDef = getCameraPresets(isPortrait)[targetPreset];
+      if (pDef) {
+        setActivePreset(targetPreset);
+        eng.cameraGlide.pos.set(...pDef.pos);
+        eng.cameraGlide.target.set(...pDef.target);
+        eng.cameraGlide.active = true;
+      }
+    }
+
+    // 3.0 Sync Commander 3D ICS Tactical Zones, Placed Facility Beacons & 3-Section Bottleneck Plates!
+    if (tacticalZonesGroup) {
+      const showBands = Boolean(pendingAction) || (role === 'COMMANDER' && showTacticalOverlay);
+      tacticalZonesGroup.visible = showBands;
+      tacticalZonesGroup.children.forEach((m) => {
+        if (m.material) m.material.opacity = pendingAction ? 0.88 : 0.42;
+      });
+    }
+    if (tacticalMarkersGroup) {
+      tacticalMarkersGroup.clear();
+      if (role === 'COMMANDER' || tacticalAssets.length > 0) {
+        const assetTitles = {
+          action_icp: '📡 前進指揮站 ICP',
+          action_setup_treatment: '⛺ 傷患處置區',
+          action_setup_staging: '🚑 車輛集結區'
+        };
+        tacticalAssets.forEach((asset) => {
+          const wx = asset.worldX ?? (asset.x / 100) * 40 - 20;
+          const wz = asset.worldZ ?? (asset.y / 100) * 30 - 15;
+          const colorHex = asset.zone === 'hot' ? 0xef4444 : asset.optimal ? 0x22c55e : 0xfacc15;
+
+          const marker = new THREE.Group();
+          marker.position.set(wx, 0.06, wz);
+
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(1.4, 1.85, 32),
+            new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          marker.add(ring);
+
+          const pole = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8),
+            new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.6 })
+          );
+          pole.position.y = 1.6;
+          marker.add(pole);
+
+          const signTex = makeSignboardTexture(
+            assetTitles[asset.id] || '戰術設施',
+            asset.zone === 'hot' ? '⚠️ 誤設熱區・建議重設' : asset.optimal ? '✓ 最佳分區' : '可移往建議分區',
+            asset.zone === 'hot' ? '#991b1b' : asset.optimal ? '#065f46' : '#854d0e',
+            '#ffffff',
+            '#fde047',
+            false
+          );
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTex, depthTest: false }));
+          sp.scale.set(4.2, 1.35, 1);
+          sp.position.set(0, 3.6, 0);
+          marker.add(sp);
+          tacticalMarkersGroup.add(marker);
+        });
+      }
+    }
+    if (cmdSectionBadges) {
+      const showCmdBadges = role === 'COMMANDER';
+      const triageQ = patients.filter((p) => !p.transported && p.status === 'unknown').length;
+      const treatQ = patients.filter(
+        (p) => !p.transported && !p.isStabilized && p.hp > 0 && (p.status === 'red' || p.status === 'yellow')
+      ).length;
+      const transQ = patients.filter(
+        (p) => !p.transported && !p.assignedVehicleId && (p.isStabilized || p.status === 'green') && p.status !== 'black' && p.status !== 'unknown'
+      ).length;
+
+      const specs = [
+        { key: 'triage', title: '🔍 檢傷區', staff: staffAllocation.triage, qText: triageQ >= 4 && staffAllocation.triage <= 1 ? `🔥 積壓 ${triageQ} 人` : `待檢 ${triageQ} 人`, alert: triageQ >= 4 && staffAllocation.triage <= 1 },
+        { key: 'treatment', title: '⚕️ 處置區', staff: staffAllocation.treatment, qText: treatQ >= 3 && staffAllocation.treatment <= 1 ? `🔥 過載 ${treatQ} 人` : `待穩 ${treatQ} 人`, alert: treatQ >= 3 && staffAllocation.treatment <= 1 },
+        { key: 'transport', title: '🚑 後送區', staff: staffAllocation.transport, qText: transQ >= 4 && staffAllocation.transport <= 1 ? `🔥 塞車 ${transQ} 人` : `待運 ${transQ} 人`, alert: transQ >= 4 && staffAllocation.transport <= 1 }
+      ];
+      specs.forEach((s) => {
+        const b = cmdSectionBadges[s.key];
+        if (!b) return;
+        b.sprite.visible = showCmdBadges;
+        if (showCmdBadges) {
+          drawCommanderSectionPlate(b.canvas, s.title, s.staff, s.qText, s.alert);
+          b.tex.needsUpdate = true;
+        }
+      });
+    }
 
     const scenId = currentScenario.id || 'scenario_collapse';
     if (eng.loadedScenarioId !== scenId) {
@@ -2331,7 +2634,8 @@ export default function Hsinchu3DStage({
       list.forEach((p, slotIdx) => {
         activeIds.add(p.id);
         let node = patientNodes.get(p.id);
-        const desiredPose = zoneKey === 'green' ? 'sitting' : 'supine';
+        const isWalkingUntriaged = zoneKey === 'unknown' && p.vitals?.mentalRaw === 'obedient_walking';
+        const desiredPose = zoneKey === 'green' ? 'sitting' : isWalkingUntriaged ? 'standing' : 'supine';
         const demographic = getPatientDemographic(p.id);
 
         // In rigged mode, ONE persistent multi-clip actor smoothly transitions LieSupine <-> Walk <-> SitIdle!
@@ -2369,28 +2673,28 @@ export default function Hsinchu3DStage({
             actor = createRiggedActor(
               kit[rigKey],
               clips,
-              desiredPose === 'sitting' ? 'SitIdle' : 'LieSupine',
+              desiredPose === 'sitting' ? 'SitIdle' : desiredPose === 'standing' ? 'Idle' : 'LieSupine',
               { shirtHex }
             );
             actor.model.traverse((ch) => {
               if (ch.name && ch.name.includes('Backpack')) backpackMesh = ch;
             });
             const supineY = demographic === 'child' ? 0.55 : 0.51;
-            actor.model.position.y = desiredPose === 'sitting' ? 0.0 : supineY;
-            if (backpackMesh) backpackMesh.visible = desiredPose === 'sitting';
+            actor.model.position.y = desiredPose === 'supine' ? supineY : 0.0;
+            if (backpackMesh) backpackMesh.visible = desiredPose !== 'supine';
             carrySubGroup.add(actor.model);
 
             if (kit.stretcher) {
               stretcherMesh = cloneModel(kit.stretcher);
-              stretcherMesh.visible = desiredPose !== 'sitting';
+              stretcherMesh.visible = desiredPose === 'supine';
               carrySubGroup.add(stretcherMesh);
             }
           } else {
-            carrySubGroup.add(buildBlenderPatient(desiredPose, kit, shirtHex));
+            carrySubGroup.add(buildBlenderPatient(desiredPose === 'supine' ? 'supine' : 'sitting', kit, shirtHex));
           }
 
           const contactShadow = createContactShadow(1.15, 2.15, 0.55);
-          if (desiredPose === 'sitting') contactShadow.scale.set(0.84, 1, 0.48);
+          if (desiredPose !== 'supine') contactShadow.scale.set(0.84, 1, 0.48);
           group.add(contactShadow);
           group.userData = { patientId: p.id };
 
@@ -2401,6 +2705,14 @@ export default function Hsinchu3DStage({
           haloMesh.position.y = 0.08;
           haloMesh.visible = false;
           group.add(haloMesh);
+
+          const clinicalRingMesh = new THREE.Mesh(
+            clinicalRingGeo,
+            new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.78, depthWrite: false })
+          );
+          clinicalRingMesh.position.y = 0.11;
+          clinicalRingMesh.visible = false;
+          group.add(clinicalRingMesh);
 
           const sheetGroup = new THREE.Group();
           if (!isClay && kit.body_sheet) {
@@ -2454,6 +2766,7 @@ export default function Hsinchu3DStage({
             badgeTex,
             badgeSprite: sprite,
             haloMesh,
+            clinicalRingMesh,
             sheetGroup,
             isBoarding: false,
             targetPos: prevPos.clone()
@@ -2463,10 +2776,10 @@ export default function Hsinchu3DStage({
 
         node.pose = desiredPose;
         if (node.backpackMesh) {
-          node.backpackMesh.visible = desiredPose === 'sitting';
+          node.backpackMesh.visible = desiredPose !== 'supine';
         }
         if (node.contactShadow) {
-          if (desiredPose === 'sitting') {
+          if (desiredPose !== 'supine') {
             node.contactShadow.scale.set(0.84, 1, 0.48);
           } else {
             node.contactShadow.scale.set(1, 1, 1);
@@ -2474,12 +2787,32 @@ export default function Hsinchu3DStage({
         }
         if (node.badgeSprite) {
           const isKid = node.demographic === 'child';
-          node.badgeSprite.position.y = isKid ? (desiredPose === 'sitting' ? 1.85 : 2.15) : (desiredPose === 'sitting' ? 2.2 : 2.35);
+          node.badgeSprite.position.y = isKid ? (desiredPose !== 'supine' ? 1.85 : 2.15) : (desiredPose !== 'supine' ? 2.2 : 2.35);
         }
         node.group.visible = true;
         const isSel = selectedPatientId === p.id;
         node.haloMesh.visible = isSel;
         node.sheetGroup.visible = Boolean(p.coveredBlack);
+
+        // Role-Specific 3D Clinical Cue Rings (Teaches visual clinical observation in 3D!)
+        if (node.clinicalRingMesh) {
+          const activeTreatingEmt = emts.find((e) => e.patientId === p.id);
+          if (p.vitals?.hasMassiveBleed && !p.vitals?.tourniquetApplied && p.hp > 0 && p.status !== 'black') {
+            node.clinicalRingMesh.visible = true;
+            node.clinicalRingMesh.material.color.setHex(0xef4444); // Crimson arterial bleed!
+          } else if (role === 'TRIAGE' && (p.vitals?.resp === 0 || p.vitals?.initialApnea) && !p.vitals?.airwayOpened && p.status === 'unknown') {
+            node.clinicalRingMesh.visible = true;
+            node.clinicalRingMesh.material.color.setHex(0x06b6d4); // Cyan airway obstruction check!
+          } else if ((role === 'TREATMENT' || role === 'TRIAGE') && p.hasDeteriorated && p.status === 'yellow') {
+            node.clinicalRingMesh.visible = true;
+            node.clinicalRingMesh.material.color.setHex(0xf59e0b); // Amber shock deterioration!
+          } else if (role === 'TREATMENT' && activeTreatingEmt) {
+            node.clinicalRingMesh.visible = true;
+            node.clinicalRingMesh.material.color.setHex(activeTreatingEmt.type === 'ALS' ? 0xf59e0b : 0x38bdf8);
+          } else {
+            node.clinicalRingMesh.visible = false;
+          }
+        }
 
         drawCircularPatientMarker(node.badgeCanvas, p, isSel, isClay);
         node.badgeTex.needsUpdate = true;
@@ -2524,33 +2857,84 @@ export default function Hsinchu3DStage({
       }
     });
 
-    // 3C. Assign EMT walking target positions (walk smoothly on ground -> KneelTreat or Standby Idle!)
-    const emtLimit = Math.min(emtPool.length, manpower.onSceneEmts || 2);
-    emtPool.forEach((emtMesh, idx) => {
-      if (idx < emtLimit && idx < caredLocations.length) {
-        const loc = caredLocations[idx];
-        if (!emtMesh.visible) {
-          emtMesh.position.set(loc.x, 0.02, loc.z);
-        }
-        emtMesh.visible = true;
-        emtMesh.userData.targetPos = new THREE.Vector3(loc.x, 0.02, loc.z);
-        emtMesh.userData.restYaw = loc.yaw ?? -Math.PI / 2;
-        emtMesh.userData.isTreating = loc.isTreating !== false;
-      } else if (idx < Math.min(2, emtLimit)) {
-        const sx = -9.4 + idx * 1.4;
-        const sz = 1.6;
-        if (!emtMesh.visible) {
-          emtMesh.position.set(sx, 0.02, sz);
-        }
-        emtMesh.visible = true;
-        emtMesh.userData.targetPos = new THREE.Vector3(sx, 0.02, sz);
-        emtMesh.userData.restYaw = 0.5;
-        emtMesh.userData.isTreating = false;
-      } else {
-        emtMesh.visible = false;
+    // Auto-frame newly selected untriaged patient gently in TRIAGE mode
+    if (role === 'TRIAGE' && selectedPatientId && lastFocusedPatientRef.current !== selectedPatientId) {
+      lastFocusedPatientRef.current = selectedPatientId;
+      const selNode = patientNodes.get(selectedPatientId);
+      const selPatient = patients.find((p) => p.id === selectedPatientId);
+      if (selNode && selPatient && selPatient.status === 'unknown') {
+        const container = mountRef.current;
+        const isPortrait = container ? container.clientWidth / Math.max(1, container.clientHeight) < 0.88 : true;
+        const fx = selNode.targetPos.x * 0.42;
+        const fz = selNode.targetPos.z;
+        eng.cameraGlide.pos.set(fx, isPortrait ? 18.5 : 14.5, fz + (isPortrait ? 12.8 : 11.5));
+        eng.cameraGlide.target.set(fx, 0.7, fz);
+        eng.cameraGlide.active = true;
       }
-    });
-  }, [gameStateData, selectedPatientId, style, isClay, modelsReady]);
+    }
+
+    // 3C. Assign EMT walking target positions (Treatment Officer sees LIVE ALS vs BLS roster!)
+    if (role === 'TREATMENT') {
+      emtPool.forEach((emtMesh, idx) => {
+        const emtRec = emts[idx];
+        if (!emtRec) {
+          emtMesh.visible = false;
+          if (emtMesh.userData.alsBadge) emtMesh.userData.alsBadge.visible = false;
+          if (emtMesh.userData.blsBadge) emtMesh.userData.blsBadge.visible = false;
+          return;
+        }
+        emtMesh.visible = true;
+        if (emtMesh.userData.alsBadge) emtMesh.userData.alsBadge.visible = emtRec.type === 'ALS';
+        if (emtMesh.userData.blsBadge) emtMesh.userData.blsBadge.visible = emtRec.type !== 'ALS';
+
+        const assignedNode = emtRec.patientId ? patientNodes.get(emtRec.patientId) : null;
+        if (assignedNode && assignedNode.group.visible) {
+          const tx = assignedNode.targetPos.x + 0.82;
+          const tz = assignedNode.targetPos.z + 0.12;
+          if (!emtMesh.userData.targetPos) emtMesh.position.set(tx, 0.02, tz);
+          emtMesh.userData.targetPos = new THREE.Vector3(tx, 0.02, tz);
+          emtMesh.userData.restYaw = -Math.PI / 2;
+          emtMesh.userData.isTreating = true;
+        } else {
+          // Idle ALS/BLS EMT waits cleanly along the West Treatment staging curb!
+          const sx = emtRec.type === 'ALS' ? -9.2 : 9.2;
+          const sz = 2.0 + (idx % 3) * 1.75;
+          if (!emtMesh.userData.targetPos) emtMesh.position.set(sx, 0.02, sz);
+          emtMesh.userData.targetPos = new THREE.Vector3(sx, 0.02, sz);
+          emtMesh.userData.restYaw = emtRec.type === 'ALS' ? Math.PI / 2 : -Math.PI / 2;
+          emtMesh.userData.isTreating = false;
+        }
+      });
+    } else {
+      const emtLimit = Math.min(emtPool.length, manpower.onSceneEmts || 2);
+      emtPool.forEach((emtMesh, idx) => {
+        if (emtMesh.userData.alsBadge) emtMesh.userData.alsBadge.visible = false;
+        if (emtMesh.userData.blsBadge) emtMesh.userData.blsBadge.visible = false;
+        if (idx < emtLimit && idx < caredLocations.length) {
+          const loc = caredLocations[idx];
+          if (!emtMesh.visible) {
+            emtMesh.position.set(loc.x, 0.02, loc.z);
+          }
+          emtMesh.visible = true;
+          emtMesh.userData.targetPos = new THREE.Vector3(loc.x, 0.02, loc.z);
+          emtMesh.userData.restYaw = loc.yaw ?? -Math.PI / 2;
+          emtMesh.userData.isTreating = loc.isTreating !== false;
+        } else if (idx < Math.min(2, emtLimit)) {
+          const sx = -9.4 + idx * 1.4;
+          const sz = 1.6;
+          if (!emtMesh.visible) {
+            emtMesh.position.set(sx, 0.02, sz);
+          }
+          emtMesh.visible = true;
+          emtMesh.userData.targetPos = new THREE.Vector3(sx, 0.02, sz);
+          emtMesh.userData.restYaw = 0.5;
+          emtMesh.userData.isTreating = false;
+        } else {
+          emtMesh.visible = false;
+        }
+      });
+    }
+  }, [gameStateData, selectedPatientId, pendingAction, showTacticalOverlay, style, isClay, modelsReady]);
 
   const flyToPreset = (key) => {
     const eng = engineRef.current;
@@ -2651,14 +3035,33 @@ export default function Hsinchu3DStage({
       >
         <button
           type="button"
-          onClick={() => flyToPreset('OVERVIEW')}
+          onClick={() => flyToPreset(getDefaultPresetForRole(playerRole))}
           className="ah-btn ah-hud-glass"
-          title="回正標準沙盤視角"
+          title="回正目前角色專屬主視角"
           style={{ pointerEvents: 'auto', padding: '6px 10px', borderRadius: '999px', fontSize: '0.72rem' }}
         >
           <RotateCcw size={13} />
           <span>回正</span>
         </button>
+
+        {playerRole === 'COMMANDER' && (
+          <button
+            type="button"
+            onClick={() => setShowTacticalOverlay((v) => !v)}
+            className="ah-btn ah-hud-glass"
+            title="切換熱／暖／冷 ICS 分區框線"
+            style={{
+              pointerEvents: 'auto',
+              padding: '6px 10px',
+              borderRadius: '999px',
+              fontSize: '0.72rem',
+              borderColor: showTacticalOverlay ? 'var(--accent)' : 'var(--hud-border)'
+            }}
+          >
+            <Compass size={13} color={showTacticalOverlay ? '#38bdf8' : 'var(--hud-text-dim)'} />
+            <span>{showTacticalOverlay ? '分區開' : '分區關'}</span>
+          </button>
+        )}
 
         <button
           type="button"
