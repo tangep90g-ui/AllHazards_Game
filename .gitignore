@@ -17,5 +17,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Blender backup files
+# Blender source & backup files (keep local; deploy optimized GLBs in public/models/)
+*.blend
 *.blend1

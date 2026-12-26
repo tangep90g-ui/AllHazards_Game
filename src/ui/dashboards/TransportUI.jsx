@@ -25,22 +25,22 @@ export default function TransportUI({ selectedPatientId }) {
   const reqAlsCd = skillsCooldown.req_als || 0;
 
   const onMatByColor = {
-    red: patients.filter((p) => !p.transported && p.status === 'red' && p.hp > 0).sort((a, b) => a.hp - b.hp),
-    yellow: patients.filter((p) => !p.transported && p.status === 'yellow' && p.hp > 0).sort((a, b) => a.hp - b.hp),
-    green: patients.filter((p) => !p.transported && p.status === 'green'),
-    black: patients.filter((p) => !p.transported && p.status === 'black' && !p.coveredBlack)
+    red: patients.filter((p) => !p.transported && !p.boardingVehicleId && p.status === 'red' && p.hp > 0).sort((a, b) => a.hp - b.hp),
+    yellow: patients.filter((p) => !p.transported && !p.boardingVehicleId && p.status === 'yellow' && p.hp > 0).sort((a, b) => a.hp - b.hp),
+    green: patients.filter((p) => !p.transported && !p.boardingVehicleId && p.status === 'green'),
+    black: patients.filter((p) => !p.transported && !p.boardingVehicleId && p.status === 'black' && !p.coveredBlack)
   };
 
   // Focus selected patient or auto-pick most urgent
   const sel =
-    patients.find((p) => p.id === selectedPatientId && !p.transported && !p.coveredBlack && p.status !== 'unknown') ||
+    patients.find((p) => p.id === selectedPatientId && !p.transported && !p.boardingVehicleId && !p.coveredBlack && p.status !== 'unknown') ||
     onMatByColor.red[0] ||
     onMatByColor.yellow[0] ||
     onMatByColor.green[0] ||
     onMatByColor.black[0] ||
     null;
 
-  const parkedVehicles = vehicles.filter((v) => !v.departed);
+  const parkedVehicles = vehicles.filter((v) => !v.departed && !v.boarding && !v.arriving);
   const selectedHosp = hospitals.find((h) => h.id === selectedHospitalId) || hospitals[0];
 
   const nextVeh =

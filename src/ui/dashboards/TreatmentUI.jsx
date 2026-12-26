@@ -19,7 +19,7 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
   const searchCd = skillsCooldown.search_wave || 0;
 
   const activePatients = patients
-    .filter((p) => !p.transported && (p.status === 'red' || p.status === 'yellow') && !p.assignedVehicleId)
+    .filter((p) => !p.transported && !p.boardingVehicleId && (p.status === 'red' || p.status === 'yellow') && !p.assignedVehicleId)
     .sort((a, b) => {
       if (a.isStabilized !== b.isStabilized) return a.isStabilized ? 1 : -1;
       return (a.hp || 100) - (b.hp || 100);

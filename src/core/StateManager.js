@@ -326,7 +326,7 @@ class StateManager {
   }
 
   _recalcCoupledManpower() {
-    const parkedCars = this.state.vehicles.filter((v) => !v.departed && !v.arriving).length;
+    const parkedCars = this.state.vehicles.filter((v) => !v.departed && !v.arriving && !v.boarding).length;
     const onSceneEmts = 2 + parkedCars * 2; // 2 base command EMTs + 2 EMTs per parked ambulance!
 
     // Calculate care demand on mats: 1 EMT covers 1 Red, or 3 Yellows, or 5 Greens
@@ -562,8 +562,25 @@ class StateManager {
       });
       this.state.incomingMutualAid = stillIncoming;
 
-      // Returning & arriving ambulances state machine for 3D kinematics!
+      // Returning, boarding & arriving ambulances state machine for realistic 3D kinematics!
       this.state.vehicles.forEach((v) => {
+        if (v.boarding && v.boardingSec > 0) {
+          v.boardingSec -= 1;
+          if (v.boardingSec <= 0) {
+            v.boarding = false;
+            v.departed = true;
+            // Patients have physically reached & boarded the ambulance -> now mark transported!
+            const boardIds = v.boardingPatients || v.loadedPatients || [];
+            boardIds.forEach((pid) => {
+              const pt = this.state.patients.find((x) => x.id === pid);
+              if (pt) {
+                pt.transported = true;
+                pt.boardingVehicleId = null;
+              }
+            });
+            v.boardingPatients = [];
+          }
+        }
         if (v.arriving && v.arriveAnimSec > 0) {
           v.arriveAnimSec -= 1;
           if (v.arriveAnimSec <= 0) v.arriving = false;
@@ -573,8 +590,9 @@ class StateManager {
           if (v.returnInSec <= 0) {
             v.departed = false;
             v.arriving = true;
-            v.arriveAnimSec = 3;
+            v.arriveAnimSec = 4;
             v.loadedPatients = [];
+            v.boardingPatients = [];
             v.carryingMinorOnly = false;
             v.destHospitalShort = null;
           }
@@ -822,7 +840,7 @@ class StateManager {
         if (this.aiCounters.transport >= threshold) {
           this.aiCounters.transport = 0;
           // Smart AI Transport won't waste the LAST ambulance on a Green patient if Red/Yellow remain!
-          const parkedCars = this.state.vehicles.filter((v) => !v.departed);
+          const parkedCars = this.state.vehicles.filter((v) => !v.departed && !v.boarding && !v.arriving);
           const hasUrgentOnScene = this.state.patients.some(
             (p) => !p.transported && (p.status === 'red' || p.status === 'yellow' || p.status === 'unknown')
           );
@@ -1211,6 +1229,9 @@ class StateManager {
       loadedPatients: [],
       arriving: arriveAnimSec > 0,
       arriveAnimSec,
+      boarding: false,
+      boardingSec: 0,
+      boardingPatients: [],
       departed: false,
       returnInSec: 0,
       carryingMinorOnly: false,
@@ -1232,10 +1253,10 @@ class StateManager {
    * Just like MCI-Game's frictionless dispatch + hospital routing!
    */
   quickDispatchPatient(primaryPatientId, mode = 'solo', explicitHospitalId = null) {
-    const primary = this.state.patients.find((p) => p.id === primaryPatientId && !p.transported);
+    const primary = this.state.patients.find((p) => p.id === primaryPatientId && !p.transported && !p.boardingVehicleId);
     if (!primary) return;
 
-    const parked = this.state.vehicles.filter((v) => !v.departed);
+    const parked = this.state.vehicles.filter((v) => !v.departed && !v.boarding && !v.arriving);
     if (parked.length === 0) return;
 
     // Pick best parked vehicle: ALS (91) preferred for Red, BLS (92) preferred for Yellow/Green/Carpool
@@ -1248,7 +1269,7 @@ class StateManager {
 
     if (mode === 'carpool') {
       const readyGreens = this.state.patients.filter(
-        (p) => !p.transported && !p.assignedVehicleId && p.id !== primary.id && p.status === 'green'
+        (p) => !p.transported && !p.boardingVehicleId && !p.assignedVehicleId && p.id !== primary.id && p.status === 'green'
       );
       if (primary.status === 'yellow' && readyGreens.length > 0) {
         passengers.push(readyGreens[0].id);
@@ -1339,7 +1360,7 @@ class StateManager {
 
   dispatchVehicle(vehicleId, explicitHospitalId = null, byAi = false) {
     const v = this.state.vehicles.find((veh) => veh.id === vehicleId);
-    if (!v || v.departed || v.loadedPatients.length === 0) return;
+    if (!v || v.departed || v.boarding || v.arriving || v.loadedPatients.length === 0) return;
 
     const hospId = explicitHospitalId || this.state.selectedHospitalId;
     const hosp = this.state.hospitals.find((h) => h.id === hospId) || this.state.hospitals[0];
@@ -1353,7 +1374,7 @@ class StateManager {
     const hasRedWaitingOnMat = this.state.patients.some(
       (p) => !p.transported && !v.loadedPatients.includes(p.id) && p.status === 'red' && p.hp > 0
     );
-    const remainingParkedAfter = this.state.vehicles.filter((veh) => !veh.departed && veh.id !== v.id).length;
+    const remainingParkedAfter = this.state.vehicles.filter((veh) => !veh.departed && !veh.boarding && !veh.arriving && veh.id !== v.id).length;
 
     // Warn & penalize if player sends away the LAST ambulance with only Green/Yellow while Red is waiting!
     if (!byAi && hasRedWaitingOnMat && !passengerObjs.some((p) => p.status === 'red') && remainingParkedAfter === 0) {
@@ -1396,7 +1417,8 @@ class StateManager {
         vehicleScore -= 350;
       }
 
-      p.transported = true;
+      // Keep patient visible walking/wheeling to ambulance rear doors until boarding completes!
+      p.boardingVehicleId = v.id;
       p.transportedTo = hosp.shortName || hosp.name;
       this.state.metrics.evacuatedCount += 1;
     });
@@ -1405,10 +1427,13 @@ class StateManager {
     const netScore = byAi ? Math.round(totalDelta * 0.55) : totalDelta;
     this.state.score += netScore;
 
-    // Carpool adds +2s per extra passenger & +15% trip time (realistic trade-off!)
+    // Realistic boarding phase (3s) BEFORE ambulance closes doors and pulls out!
     const extraPassengers = Math.max(0, passengerObjs.length - 1);
     const baseTurnaround = Math.round((hosp.etaMin || 4) * 3.8 * (1 + extraPassengers * 0.15)) + extraPassengers * 2;
-    v.departed = true;
+    v.boarding = true;
+    v.boardingSec = 3;
+    v.boardingPatients = passengerObjs.map((p) => p.id);
+    v.departed = false;
     v.arriving = false;
     v.returnInSec = hasStaging ? Math.max(9, baseTurnaround - 4) : baseTurnaround;
     v.carryingMinorOnly = allMinor;

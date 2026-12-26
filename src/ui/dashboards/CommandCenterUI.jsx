@@ -204,7 +204,7 @@ export default function CommandCenterUI() {
   const roleCopy = copy.roles[playerRole] || copy.roles.TRIAGE;
   const RoleIcon = ROLE_ICON[playerRole] || ScanEye;
 
-  const activePatients = patients.filter((p) => !p.transported);
+  const activePatients = patients.filter((p) => !p.transported && !p.boardingVehicleId);
   const byZone = {
     unknown: activePatients.filter((p) => p.status === 'unknown'),
     red: activePatients.filter((p) => p.status === 'red' && p.hp > 0).sort((a, b) => a.hp - b.hp),
@@ -254,7 +254,7 @@ export default function CommandCenterUI() {
           }}
           onMapZoneClick={pendingAction ? handle3DZonePlacement : null}
           onMegaphoneClick={() => gameState.processActionChecklist('action_megaphone')}
-          rightControlsTop={104}
+          rightControlsTop={eventBanner ? 156 : 104}
         />
       </div>
 
@@ -302,33 +302,49 @@ export default function CommandCenterUI() {
                   <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--hud-text)', whiteSpace: 'nowrap' }}>
                     {manpower.parkedCars}台
                   </span>
-                  {vehicles.slice(0, 5).map((v) => (
-                    <span
-                      key={v.id}
-                      title={`${v.callsign}：${v.departed ? `往${v.destHospitalShort} ${v.returnInSec}s` : '可派'}`}
-                      style={{
-                        display: 'inline-flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        lineHeight: 1,
-                        opacity: v.departed ? 0.48 : 1,
-                        fontSize: '0.68rem'
-                      }}
-                    >
-                      <span>🚑</span>
+                  {vehicles.slice(0, 5).map((v) => {
+                    const statusTxt = v.boarding
+                      ? '上車'
+                      : v.arriving
+                        ? '進場'
+                        : v.departed
+                          ? `${v.returnInSec}s`
+                          : '可派';
+                    const statusClr = v.boarding
+                      ? '#38bdf8'
+                      : v.arriving
+                        ? '#fde047'
+                        : v.departed
+                          ? '#94a3b8'
+                          : '#86efac';
+                    return (
                       <span
-                        className="ah-num"
+                        key={v.id}
+                        title={`${v.callsign}：${statusTxt}`}
                         style={{
-                          fontSize: '0.52rem',
-                          fontWeight: 800,
-                          color: v.departed ? '#93c5fd' : '#86efac',
-                          marginTop: '1px'
+                          display: 'inline-flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          lineHeight: 1,
+                          opacity: v.departed ? 0.45 : 1,
+                          fontSize: '0.68rem'
                         }}
                       >
-                        {v.departed ? `${v.returnInSec}s` : '可派'}
+                        <span>🚑</span>
+                        <span
+                          className="ah-num"
+                          style={{
+                            fontSize: '0.52rem',
+                            fontWeight: 800,
+                            color: statusClr,
+                            marginTop: '1px'
+                          }}
+                        >
+                          {statusTxt}
+                        </span>
                       </span>
-                    </span>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

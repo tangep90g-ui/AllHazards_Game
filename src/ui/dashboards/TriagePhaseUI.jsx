@@ -41,7 +41,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
   }, [copy.hud.comboPrefix]);
 
   const { patients = [], skillsCooldown = {} } = gameStateData;
-  const activeScenePatients = patients.filter((p) => !p.transported);
+  const activeScenePatients = patients.filter((p) => !p.transported && !p.boardingVehicleId);
   const untriagedPatients = activeScenePatients.filter((p) => p.status === 'unknown');
   const sel = patients.find((p) => p.id === selectedPatientId && !p.transported) || null;
 
