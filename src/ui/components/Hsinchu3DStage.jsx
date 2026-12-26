@@ -7,9 +7,9 @@ import { RotateCcw, CloudRain, Sun, Sunset, Megaphone, Compass, Camera } from 'l
 import { useSkin } from '../theme/SkinContext';
 
 // ============================================================================
-// Blender 5.2 GLB Asset Kit Loader (Cached per Style: 'realistic' | 'clay')
+// Blender 5.2 GLB Asset Kit + Poly Haven 1K PBR Texture Loader (Cached)
 // ============================================================================
-const MODEL_KEYS = [
+const COMMON_MODEL_KEYS = [
   'ambulance',
   'fire_truck',
   'icp_van',
@@ -27,13 +27,52 @@ const MODEL_KEYS = [
 
 const styleKitCache = new Map();
 const gltfLoader = new GLTFLoader();
+const texLoader = new THREE.TextureLoader();
+
+let pbrTexCachePromise = null;
+function loadPolyHavenPBR() {
+  if (pbrTexCachePromise) return pbrTexCachePromise;
+  const loadTex = (url, repeatX, repeatY, isSRGB = false) =>
+    new Promise((resolve) => {
+      texLoader.load(
+        url,
+        (t) => {
+          t.wrapS = THREE.RepeatWrapping;
+          t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(repeatX, repeatY);
+          t.anisotropy = 8;
+          if (isSRGB) t.colorSpace = THREE.SRGBColorSpace;
+          resolve(t);
+        },
+        undefined,
+        () => resolve(null)
+      );
+    });
+
+  pbrTexCachePromise = Promise.all([
+    loadTex('/textures/asphalt_diff.jpg', 9, 9, true),
+    loadTex('/textures/asphalt_nor.jpg', 9, 9, false),
+    loadTex('/textures/asphalt_rough.jpg', 9, 9, false),
+    loadTex('/textures/fabric_nor.jpg', 5, 5, false),
+    loadTex('/textures/fabric_rough.jpg', 5, 5, false)
+  ]).then(([asphaltDiff, asphaltNor, asphaltRough, fabricNor, fabricRough]) => ({
+    asphaltDiff,
+    asphaltNor,
+    asphaltRough,
+    fabricNor,
+    fabricRough
+  }));
+  return pbrTexCachePromise;
+}
 
 function loadStyleKit(style) {
   const folder = style === 'clay' ? 'clay' : 'realistic';
   if (styleKitCache.has(folder)) return styleKitCache.get(folder);
 
+  const keys = folder === 'realistic' ? [...COMMON_MODEL_KEYS, 'road_barrier'] : COMMON_MODEL_KEYS;
+
   const promise = Promise.all(
-    MODEL_KEYS.map(
+    keys.map(
       (key) =>
         new Promise((resolve) => {
           gltfLoader.load(
@@ -74,36 +113,68 @@ function cloneModel(template) {
 }
 
 // ============================================================================
-// Procedural Road, Signboard & Stencil Textures (Applied onto Blender Meshes!)
+// Soft Baked Contact Shadow (AO Decal under vehicles, tents & humans!)
 // ============================================================================
-function createBoulevardRoadTexture(isClay = false) {
+let sharedShadowTex = null;
+function getContactShadowTexture() {
+  if (sharedShadowTex) return sharedShadowTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  g.addColorStop(0.55, 'rgba(0, 0, 0, 0.36)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  sharedShadowTex = new THREE.CanvasTexture(c);
+  return sharedShadowTex;
+}
+
+function createContactShadow(w, d, opacity = 0.65) {
+  const geo = new THREE.PlaneGeometry(w, d);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: getContactShadowTexture(),
+    transparent: true,
+    opacity,
+    depthWrite: false
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.y = 0.022;
+  return mesh;
+}
+
+// ============================================================================
+// Taiwanese Street Markings Overlay (Transparent over Real Poly Haven Asphalt!)
+// ============================================================================
+function createRoadMarkingsTexture(isClay = false) {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 1024;
   const ctx = c.getContext('2d');
 
-  // Rich weathered Taiwanese asphalt vs smooth warm charcoal clay road
-  ctx.fillStyle = isClay ? '#4d525c' : '#393f49';
-  ctx.fillRect(0, 0, 1024, 1024);
-
-  const grainCount = isClay ? 1800 : 7500;
-  for (let i = 0; i < grainCount; i++) {
-    const v = isClay ? 70 + Math.floor(Math.random() * 14) : 42 + Math.floor(Math.random() * 30);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
-    ctx.fillRect(Math.random() * 1024, Math.random() * 1024, isClay ? 3 : 2, isClay ? 3 : 2);
-  }
-
-  // Subtle weathered road patches (realistic style)
-  if (!isClay) {
-    ctx.fillStyle = 'rgba(20, 24, 30, 0.16)';
-    ctx.fillRect(180, 200, 140, 220);
-    ctx.fillRect(620, 310, 180, 190);
+  if (isClay) {
+    // Smooth warm charcoal road for Clay style
+    ctx.fillStyle = '#4c515b';
+    ctx.fillRect(0, 0, 1024, 1024);
+  } else {
+    // Transparent canvas so real Poly Haven PBR asphalt grain & cracks shine right through!
+    ctx.clearRect(0, 0, 1024, 1024);
+    // Subtle dark road wear vignette along traffic lanes
+    const laneGrad = ctx.createLinearGradient(0, 130, 0, 1024);
+    laneGrad.addColorStop(0, 'rgba(12, 14, 18, 0.28)');
+    laneGrad.addColorStop(0.5, 'rgba(18, 20, 24, 0.14)');
+    laneGrad.addColorStop(1, 'rgba(12, 14, 18, 0.24)');
+    ctx.fillStyle = laneGrad;
+    ctx.fillRect(0, 132, 1024, 892);
   }
 
   // North Sidewalk Concrete Apron
-  ctx.fillStyle = isClay ? '#d8c9b4' : '#7b8088';
+  ctx.fillStyle = isClay ? '#d8c9b4' : 'rgba(132, 128, 120, 0.92)';
   ctx.fillRect(0, 0, 1024, 132);
-  ctx.strokeStyle = isClay ? 'rgba(120, 96, 72, 0.16)' : 'rgba(30, 41, 59, 0.24)';
+  ctx.strokeStyle = isClay ? 'rgba(120, 96, 72, 0.18)' : 'rgba(35, 34, 32, 0.32)';
   ctx.lineWidth = 2;
   for (let x = 0; x < 1024; x += 48) {
     ctx.beginPath();
@@ -111,16 +182,17 @@ function createBoulevardRoadTexture(isClay = false) {
     ctx.lineTo(x, 132);
     ctx.stroke();
   }
-  ctx.fillStyle = isClay ? '#ef4444' : '#dc2626';
-  ctx.fillRect(0, 132, 1024, 8);
+  // Red no-parking curb paint (slightly weathered in realistic mode)
+  ctx.fillStyle = isClay ? '#ef4444' : 'rgba(195, 36, 32, 0.88)';
+  ctx.fillRect(0, 130, 1024, 9);
 
   // Double yellow road divider line down center
-  ctx.fillStyle = isClay ? '#facc15' : '#eab308';
-  ctx.fillRect(500, 146, 8, 558);
-  ctx.fillRect(516, 146, 8, 558);
+  ctx.fillStyle = isClay ? '#facc15' : 'rgba(222, 168, 22, 0.88)';
+  ctx.fillRect(499, 146, 8, 558);
+  ctx.fillRect(517, 146, 8, 558);
 
-  // White zebra crosswalks (Left, Right & Staging divider)
-  ctx.fillStyle = isClay ? 'rgba(255, 251, 240, 0.94)' : 'rgba(241, 245, 249, 0.86)';
+  // White zebra crosswalks (Left, Right & Staging boundary)
+  ctx.fillStyle = isClay ? 'rgba(255, 251, 240, 0.94)' : 'rgba(232, 234, 236, 0.80)';
   for (let y = 185; y < 650; y += 52) {
     ctx.fillRect(46, y, 100, 26);
     ctx.fillRect(878, y, 100, 26);
@@ -131,7 +203,7 @@ function createBoulevardRoadTexture(isClay = false) {
 
   // Foreground Yellow Cross-Hatched Keep-Clear Staging Box (網狀線)
   ctx.save();
-  ctx.strokeStyle = isClay ? 'rgba(250, 204, 21, 0.88)' : 'rgba(234, 179, 8, 0.8)';
+  ctx.strokeStyle = isClay ? 'rgba(250, 204, 21, 0.88)' : 'rgba(224, 170, 24, 0.78)';
   ctx.lineWidth = isClay ? 9 : 7;
   ctx.strokeRect(110, 728, 804, 248);
   ctx.beginPath();
@@ -149,9 +221,10 @@ function createBoulevardRoadTexture(isClay = false) {
   }
   ctx.restore();
 
+  // Tire skid marks + oil grime (realistic mode)
   if (!isClay) {
-    ctx.strokeStyle = 'rgba(15, 18, 24, 0.5)';
-    ctx.lineWidth = 9;
+    ctx.strokeStyle = 'rgba(12, 14, 16, 0.56)';
+    ctx.lineWidth = 10;
     ctx.beginPath();
     ctx.moveTo(150, 290);
     ctx.quadraticCurveTo(310, 305, 420, 195);
@@ -162,12 +235,13 @@ function createBoulevardRoadTexture(isClay = false) {
     ctx.stroke();
   }
 
+  // Iron Manhole covers
   [
     [512, 412],
     [230, 580],
     [790, 520]
   ].forEach(([mx, my]) => {
-    ctx.fillStyle = isClay ? '#3f454f' : '#252b34';
+    ctx.fillStyle = isClay ? '#3f454f' : '#26292e';
     ctx.beginPath();
     ctx.arc(mx, my, 15, 0, Math.PI * 2);
     ctx.fill();
@@ -182,7 +256,7 @@ function createBoulevardRoadTexture(isClay = false) {
   return tex;
 }
 
-function makeSignboardTexture(text, subtext, bgHex, fgHex = '#ffffff', accentHex = '#fde047') {
+function makeSignboardTexture(text, subtext, bgHex, fgHex = '#ffffff', accentHex = '#fde047', weathered = false) {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 160;
@@ -201,12 +275,21 @@ function makeSignboardTexture(text, subtext, bgHex, fgHex = '#ffffff', accentHex
     ctx.font = '800 28px "PingFang TC", "Microsoft JhengHei", sans-serif';
     ctx.fillText(subtext, 256, 128);
   }
+  if (weathered) {
+    // Subtle aged urban rain-streak patina on real Taiwanese storefront signs
+    const g = ctx.createLinearGradient(0, 0, 0, 160);
+    g.addColorStop(0, 'rgba(0,0,0,0.22)');
+    g.addColorStop(0.4, 'rgba(0,0,0,0.0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.26)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 160);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeVerticalSignTexture(chars, bgHex, fgHex = '#ffffff') {
+function makeVerticalSignTexture(chars, bgHex, fgHex = '#ffffff', weathered = false) {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 384;
@@ -223,11 +306,42 @@ function makeVerticalSignTexture(chars, bgHex, fgHex = '#ffffff') {
   [...chars].slice(0, 4).forEach((ch, idx) => {
     ctx.fillText(ch, 64, 62 + idx * 86);
   });
+  if (weathered) {
+    ctx.fillStyle = 'rgba(18, 16, 14, 0.16)';
+    ctx.fillRect(0, 0, 128, 384);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
+/**
+ * Mirrored "119" Front Hood Decal Texture (Authentic Taiwan Ambulance Signature!)
+ */
+let sharedHood119Tex = null;
+function getMirrored119Texture() {
+  if (sharedHood119Tex) return sharedHood119Tex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 128);
+  ctx.save();
+  ctx.translate(128, 92);
+  ctx.scale(-1, 1);
+  ctx.fillStyle = '#b91c1c';
+  ctx.font = '900 88px "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('119', 0, 0);
+  ctx.restore();
+  sharedHood119Tex = new THREE.CanvasTexture(c);
+  sharedHood119Tex.colorSpace = THREE.SRGBColorSpace;
+  return sharedHood119Tex;
+}
+
+/**
+ * Triage Tarp Stencil Texture (Right-side up! flipY = true matches Blender UV v=1 at North/+Y!)
+ */
 function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ffffff', isClay = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -237,9 +351,10 @@ function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ff
   ctx.fillRect(0, 0, 512, 512);
 
   if (!isClay) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    // Realistic weathered tarp fabric folds & subtle outdoor grime!
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
     ctx.lineWidth = 2;
-    for (let i = 0; i < 512; i += 12) {
+    for (let i = 0; i < 512; i += 10) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
       ctx.lineTo(i, 512);
@@ -249,14 +364,20 @@ function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ff
       ctx.lineTo(512, i);
       ctx.stroke();
     }
-    for (let i = 0; i < 16; i++) {
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.09)';
-      ctx.lineWidth = 10;
+    for (let i = 0; i < 18; i++) {
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.12)';
+      ctx.lineWidth = 10 + (i % 3) * 4;
       ctx.beginPath();
-      ctx.moveTo(0, i * 34);
-      ctx.bezierCurveTo(160, i * 34 + 12, 350, i * 34 - 12, 512, i * 34);
+      ctx.moveTo(0, i * 30);
+      ctx.bezierCurveTo(160, i * 30 + 16, 350, i * 30 - 16, 512, i * 30);
       ctx.stroke();
     }
+    // Subtle corner dust/wear around sandbag edges
+    const vig = ctx.createRadialGradient(256, 256, 140, 256, 256, 360);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.22)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, 512, 512);
   } else {
     ctx.strokeStyle = 'rgba(255,255,255,0.24)';
     ctx.lineWidth = 8;
@@ -269,18 +390,19 @@ function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ff
   ctx.lineWidth = isClay ? 18 : 14;
   ctx.strokeRect(8, 8, 496, 496);
 
+  // Crisp Traditional Chinese Priority Stencil at Top-Left & Top-Right (just like reference!)
   ctx.fillStyle = textHex;
   ctx.font = '900 58px "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(title, 34, 78);
 
-  ctx.font = '800 30px "PingFang TC", "Microsoft JhengHei", sans-serif';
+  ctx.font = '800 28px "PingFang TC", "Microsoft JhengHei", sans-serif';
   ctx.globalAlpha = 0.92;
   ctx.fillText(subtitle, 34, 120);
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
-  tex.flipY = false; // Blender glTF UV convention
+  tex.anisotropy = 8;
+  tex.flipY = true; // Matches Blender UV v=1 at North (+Y in Blender -> -Z in Three.js)
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -360,31 +482,53 @@ function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) 
 }
 
 // ============================================================================
-// Blender GLB Assemblers (Scene Environment, Disasters, Vehicles & Humans)
+// Blender GLB Assemblers (with Contact AO & Poly Haven PBR Maps!)
 // ============================================================================
-function buildBlenderTriagePad(kit, cfg, isClay) {
+function buildBlenderTriagePad(kit, cfg, isClay, pbr) {
   const group = new THREE.Group();
   group.position.set(cfg.x, 0, cfg.z);
 
   const tarpModel = cloneModel(kit.tarp);
-  const deckTex = makeTriageTarpTexture(cfg.bg, cfg.border, cfg.title, cfg.sub, cfg.fg, isClay);
+  const deckTex = makeTriageTarpTexture(
+    isClay ? cfg.clayBg : cfg.bg,
+    cfg.border,
+    cfg.title,
+    cfg.sub,
+    cfg.fg,
+    isClay
+  );
+
   tarpModel.traverse((child) => {
     if (child.isMesh && child.name.includes('Tarp_Cloth')) {
-      child.material = new THREE.MeshStandardMaterial({
+      const matParams = {
         map: deckTex,
-        roughness: isClay ? 0.86 : 0.82,
-        metalness: 0.02
-      });
+        roughness: isClay ? 0.86 : 0.84,
+        metalness: 0.02,
+        side: THREE.DoubleSide // Guaranteed visible from every angle!
+      };
+      if (!isClay && pbr?.fabricNor) {
+        matParams.normalMap = pbr.fabricNor;
+        matParams.normalScale = new THREE.Vector2(0.85, 0.85);
+      }
+      if (!isClay && pbr?.fabricRough) {
+        matParams.roughnessMap = pbr.fabricRough;
+      }
+      child.material = new THREE.MeshStandardMaterial(matParams);
+      child.receiveShadow = true;
+      child.castShadow = true;
     }
   });
   group.add(tarpModel);
 
-  // Zone flag on Blender flagpole
+  // Subtle AO shadow rim under the tarp
+  group.add(createContactShadow(6.55, 5.55, isClay ? 0.25 : 0.42));
+
+  // Colored zone flag mounted cleanly on the North-West Blender flagpole
   const flag = new THREE.Mesh(
     new THREE.BoxGeometry(0.84, 0.44, 0.05),
-    new THREE.MeshStandardMaterial({ color: cfg.archHex, roughness: isClay ? 0.78 : 0.5 })
+    new THREE.MeshStandardMaterial({ color: cfg.archHex, roughness: isClay ? 0.78 : 0.6 })
   );
-  flag.position.set(-2.95, 1.82, -2.2);
+  flag.position.set(-2.92, 1.82, -2.15);
   flag.castShadow = true;
   group.add(flag);
 
@@ -394,9 +538,9 @@ function buildBlenderTriagePad(kit, cfg, isClay) {
 function buildBlenderUrbanBackdrop(scene, kit, isClay) {
   const buildings = [
     { x: -15.6, z: -17.8, sign: ['竹科生活館', '醫療器材・藥局', '#0e7490', '#ffffff', '#67e8f9'], vSign: ['竹科藥局', '#0e7490'], scaleY: 0.96 },
-    { x: -5.2, z: -18.0, sign: ['新竹城隍米粉', '貢丸湯・小吃', '#b91c1c', '#ffffff', '#fde047'], vSign: ['城隍米粉', '#b91c1c'], scaleY: 1.08 },
-    { x: 5.2, z: -18.0, sign: ['光復眼鏡中心', '專業驗光配鏡', '#1d4ed8', '#ffffff', '#93c5fd'], vSign: ['光復眼鏡', '#1d4ed8'], scaleY: 1.02 },
-    { x: 15.6, z: -17.8, sign: ['東門聯合診所', '家庭醫學・急診', '#047857', '#ffffff', '#a7f3d0'], vSign: ['東門診所', '#047857'], scaleY: 0.94 }
+    { x: -5.2, z: -18.0, sign: ['新竹城隍米粉', '貢丸湯・小吃', '#991b1b', '#ffffff', '#fde047'], vSign: ['城隍米粉', '#991b1b'], scaleY: 1.08 },
+    { x: 5.2, z: -18.0, sign: ['光復眼鏡中心', '專業驗光配鏡', '#1e40af', '#ffffff', '#93c5fd'], vSign: ['光復眼鏡', '#1e40af'], scaleY: 1.02 },
+    { x: 15.6, z: -17.8, sign: ['東門聯合診所', '家庭醫學・急診', '#065f46', '#ffffff', '#a7f3d0'], vSign: ['東門診所', '#065f46'], scaleY: 0.94 }
   ];
 
   buildings.forEach((b) => {
@@ -406,19 +550,19 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
     sh.scale.set(1.04, b.scaleY, 1.0);
     grp.add(sh);
 
-    // Storefront horizontal + vertical Taiwanese signs mounted cleanly on the Blender arcade facade
-    const sTex = makeSignboardTexture(...b.sign);
+    const sTex = makeSignboardTexture(...b.sign, !isClay);
     const signBox = new THREE.Mesh(
       new THREE.BoxGeometry(8.1, 1.25, 0.28),
-      new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ map: sTex, roughness: isClay ? 0.65 : 0.42 })
     );
     signBox.position.set(0, 3.65, 3.28);
+    signBox.castShadow = true;
     grp.add(signBox);
 
-    const vTex = makeVerticalSignTexture(b.vSign[0], b.vSign[1]);
+    const vTex = makeVerticalSignTexture(b.vSign[0], b.vSign[1], '#ffffff', !isClay);
     const vSign = new THREE.Mesh(
       new THREE.BoxGeometry(0.24, 3.5, 0.86),
-      new THREE.MeshStandardMaterial({ map: vTex, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ map: vTex, roughness: isClay ? 0.65 : 0.42 })
     );
     vSign.position.set(4.15, 6.2, 3.65);
     vSign.castShadow = true;
@@ -427,18 +571,19 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
     scene.add(grp);
   });
 
-  // Sculpted Blender Street Trees
+  // Sculpted Blender Street Trees (Poly Haven Bark + 220 Organic Leaf Clusters in Realistic!)
   [
-    [-13.8, -12.6, 0.95],
-    [0.0, -12.8, 1.05],
-    [13.8, -12.6, 0.98],
-    [-15.0, 7.2, 1.0],
-    [15.0, 7.2, 1.0]
+    [-13.8, -12.6, 0.96],
+    [0.0, -12.8, 1.08],
+    [13.8, -12.6, 1.0],
+    [-15.0, 7.2, 1.04],
+    [15.0, 7.2, 1.04]
   ].forEach(([tx, tz, sc], idx) => {
     const t = cloneModel(kit.tree);
     t.position.set(tx, 0, tz);
     t.rotation.y = idx * 1.15;
     t.scale.setScalar(sc);
+    t.add(createContactShadow(3.6, 3.6, isClay ? 0.3 : 0.52));
     scene.add(t);
   });
 
@@ -446,10 +591,11 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
   const tent = new THREE.Group();
   tent.position.set(9.0, 0, -6.4);
   tent.add(cloneModel(kit.triage_tent));
-  const bannerTex = makeSignboardTexture('檢 傷 站', '', '#ffffff', '#dc2626', '#dc2626');
+  tent.add(createContactShadow(4.2, 4.2, isClay ? 0.35 : 0.55));
+  const bannerTex = makeSignboardTexture('檢 傷 站', '', '#f8fafc', '#b91c1c', '#b91c1c', !isClay);
   const valance = new THREE.Mesh(
     new THREE.BoxGeometry(3.4, 0.52, 0.08),
-    new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.5 })
+    new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.6 })
   );
   valance.position.set(0, 2.24, 1.92);
   tent.add(valance);
@@ -460,14 +606,15 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
   icp.position.set(-12.6, 0, -2.0);
   icp.rotation.y = 0.22;
   icp.add(cloneModel(kit.icp_van));
-  const icpSign = makeSignboardTexture('前進指揮所 ICP', '新竹市消防局', '#0f172a', '#38bdf8', '#38bdf8');
+  icp.add(createContactShadow(2.9, 5.2, 0.65));
+  const icpSign = makeSignboardTexture('前進指揮所 ICP', '新竹市消防局', '#0f172a', '#38bdf8', '#38bdf8', !isClay);
   const icpBoard = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.72, 0.1), new THREE.MeshBasicMaterial({ map: icpSign }));
   icpBoard.position.set(0, 2.58, 0.25);
   icp.add(icpBoard);
   scene.add(icp);
 
-  // Blender Taiwanese Scooters parked neatly in bays with varied paint colors!
-  const scooterColors = [0xef4444, 0x2563eb, 0xf8fafc, 0x1e293b, 0x10b981, 0xf59e0b];
+  // Blender Taiwanese Scooters parked neatly along curb
+  const scooterColors = [0xb91c1c, 0x1d4ed8, 0xe2e8f0, 0x1e293b, 0x047857, 0xd97706];
   [
     [-12.2, -9.8, 0.22],
     [-11.1, -9.8, 0.16],
@@ -480,6 +627,7 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
     sc.position.set(sx, 0, sz);
     sc.rotation.y = rot;
     sc.scale.setScalar(1.15);
+    sc.add(createContactShadow(0.95, 1.5, 0.55));
     sc.traverse((child) => {
       if (child.isMesh && child.material?.name?.includes('ScooterBody')) {
         child.material = child.material.clone();
@@ -489,7 +637,7 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
     scene.add(sc);
   });
 
-  // Standing Blender Firefighters with Yellow Spineboards at Hot-Zone Perimeter
+  // Standing Blender Firefighters with Yellow Spineboards
   [
     [-8.8, -5.8, 0.35],
     [-7.3, -6.1, 0.2]
@@ -497,6 +645,7 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay) {
     const ff = cloneModel(kit.human_firefighter);
     ff.position.set(fx, 0.04, fz);
     ff.rotation.y = fy;
+    ff.add(createContactShadow(1.1, 1.1, 0.5));
     scene.add(ff);
   });
 }
@@ -506,8 +655,8 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
   g.position.set(-1.6, 0, -11.4);
 
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: isClay ? 0xb5a898 : 0x6b7280,
-    roughness: 0.88
+    color: isClay ? 0xb5a898 : 0x5c5e62,
+    roughness: 0.9
   });
 
   if (scenarioId === 'scenario_train') {
@@ -526,7 +675,7 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
       g.add(car);
     });
   } else if (scenarioId === 'scenario_chemical') {
-    const tankMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: isClay ? 0.12 : 0.65 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0xbec7d1, roughness: 0.26, metalness: isClay ? 0.12 : 0.7 });
     [-4.2, -0.6].forEach((tx, i) => {
       const silo = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 4.8, 24), tankMat);
       silo.position.set(tx, 2.35, 0);
@@ -536,7 +685,7 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
     });
     const deconArch = new THREE.Mesh(
       new THREE.TorusGeometry(2.0, 0.28, 14, 28, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 })
+      new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.55 })
     );
     deconArch.position.set(4.8, 0.1, 2.2);
     deconArch.castShadow = true;
@@ -546,12 +695,12 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
     archWall.position.set(0, 2.2, -0.5);
     archWall.castShadow = true;
     g.add(archWall);
-    const signTex = makeSignboardTexture('新竹市立體育館', '三號出口 EXIT 3', '#1e3a8a', '#ffffff', '#38bdf8');
+    const signTex = makeSignboardTexture('新竹市立體育館', '三號出口 EXIT 3', '#1e3a8a', '#ffffff', '#38bdf8', !isClay);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.4, 0.2), new THREE.MeshBasicMaterial({ map: signTex }));
     sign.position.set(0, 3.3, 0.6);
     g.add(sign);
   } else if (scenarioId === 'scenario_pileup') {
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.55 });
     const pillarL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.8, 12), darkMetal);
     pillarL.position.set(-8.2, 2.9, -1.0);
     const pillarR = pillarL.clone();
@@ -560,7 +709,7 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
     beam.position.set(0, 5.4, -1.0);
     g.add(pillarL, pillarR, beam);
 
-    const fwyTex = makeSignboardTexture('國道 1 號 新竹 / 香山', '南下 103K 頭份・竹南 →', '#065f46', '#ffffff', '#ffffff');
+    const fwyTex = makeSignboardTexture('國道 1 號 新竹 / 香山', '南下 103K 頭份・竹南 →', '#065f46', '#ffffff', '#ffffff', !isClay);
     const fwySign = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.0, 0.18), new THREE.MeshBasicMaterial({ map: fwyTex }));
     fwySign.position.set(0, 5.2, -0.82);
     g.add(fwySign);
@@ -571,7 +720,6 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
     car1.rotation.set(0.08, 1.2, 0.14);
     g.add(car1);
   } else {
-    // Structural collapse slabs + concrete debris
     [
       [-3.2, 1.45, 0, 7.0, 0.52, 3.8, 0.3, 0.14, -0.24],
       [2.1, 2.1, -0.35, 6.4, 0.52, 3.5, -0.22, -0.18, 0.28]
@@ -594,25 +742,42 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
     }
   }
 
-  // Blender Sculpted Taiwan Fire Engine (新竹消防 11 水箱車)
+  // Blender Sculpted Taiwan Fire Engine + Contact Shadow
   const fireTruck = cloneModel(kit.fire_truck);
   fireTruck.position.set(9.8, 0, 1.2);
   fireTruck.rotation.y = -1.22;
+  fireTruck.add(createContactShadow(3.1, 6.2, 0.68));
   g.add(fireTruck);
 
-  // Orange traffic cones cordoning Hot Zone
-  const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: isClay ? 0.76 : 0.5 });
+  // Realistic Poly Haven Concrete Road Barriers (Realistic mode!) + Orange Traffic Cones
+  if (!isClay && kit.road_barrier) {
+    [-6.2, -1.4, 3.4].forEach((bx, bi) => {
+      const bar = cloneModel(kit.road_barrier);
+      bar.position.set(bx, 0, 3.35);
+      bar.rotation.y = (bi - 1) * 0.08;
+      bar.add(createContactShadow(2.0, 0.9, 0.55));
+      g.add(bar);
+    });
+  }
+
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: isClay ? 0.76 : 0.48 });
+  const coneStripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
   for (let c = -4; c <= 4; c++) {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.64, 12), coneMat);
-    cone.position.set(c * 2.2, 0.32, 3.3);
+    const cg = new THREE.Group();
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.62, 12), coneMat);
+    cone.position.y = 0.31;
     cone.castShadow = true;
-    g.add(cone);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 0.12, 12), coneStripeMat);
+    band.position.y = 0.36;
+    cg.add(cone, band);
+    cg.position.set(c * 2.2, 0, 3.6);
+    g.add(cg);
   }
 
   return g;
 }
 
-function buildBlenderAmbulance(vehicle, kit) {
+function buildBlenderAmbulance(vehicle, kit, isClay) {
   const group = new THREE.Group();
   const model = cloneModel(kit.ambulance);
 
@@ -634,7 +799,6 @@ function buildBlenderAmbulance(vehicle, kit) {
       child.material = child.material.clone();
       sirenBlueMat = child.material;
     }
-    // Distinguish Mutual Aid (竹縣/苗栗) vehicles with subtle amber accent on red stripes
     if (vehicle.isMutualAid && child.isMesh && child.material?.name?.includes('_Red')) {
       child.material = child.material.clone();
       child.material.color.setHex(0xd97706);
@@ -643,12 +807,24 @@ function buildBlenderAmbulance(vehicle, kit) {
 
   group.add(model);
 
-  // Crisp Floating Callsign Plate (三民 91 / 竹北 91)
+  // Baked Ground Contact Shadow under tires & chassis (makes ambulance sit heavy on asphalt!)
+  group.add(createContactShadow(2.75, 5.4, isClay ? 0.45 : 0.74));
+
+  // Crisp Mirrored "119" Decal right on the sloped front hood!
+  const hoodDecal = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.15, 0.56),
+    new THREE.MeshBasicMaterial({ map: getMirrored119Texture(), transparent: true, depthWrite: false })
+  );
+  hoodDecal.position.set(0, 1.24, 2.18);
+  hoodDecal.rotation.x = -Math.PI / 2 + 0.24;
+  group.add(hoodDecal);
+
+  // Floating Callsign Plate (三民 91 / 竹北 91)
   const csCanvas = document.createElement('canvas');
   csCanvas.width = 256;
   csCanvas.height = 80;
   const cctx = csCanvas.getContext('2d');
-  cctx.fillStyle = vehicle.isMutualAid ? 'rgba(120, 53, 15, 0.92)' : 'rgba(15, 23, 42, 0.86)';
+  cctx.fillStyle = vehicle.isMutualAid ? 'rgba(120, 53, 15, 0.92)' : 'rgba(15, 23, 42, 0.88)';
   cctx.beginPath();
   cctx.roundRect(8, 8, 240, 64, 16);
   cctx.fill();
@@ -694,7 +870,8 @@ const ZONE_STATIONS = {
     x: -4.2,
     z: -2.2,
     archHex: 0x334155,
-    bg: '#1c2026',
+    bg: '#181b20',
+    clayBg: '#272b33',
     border: '#cbd5e1',
     title: '黑區 死亡',
     sub: '不後送 MORGUE',
@@ -704,7 +881,8 @@ const ZONE_STATIONS = {
     x: 4.2,
     z: -2.2,
     archHex: 0x16a34a,
-    bg: '#15803d',
+    bg: '#166534',
+    clayBg: '#16a34a',
     border: '#bbf7d0',
     title: '綠區 輕傷',
     sub: '第三優先 MINOR',
@@ -714,7 +892,8 @@ const ZONE_STATIONS = {
     x: -4.2,
     z: 4.0,
     archHex: 0xdc2626,
-    bg: '#b91c1c',
+    bg: '#991b1b',
+    clayBg: '#dc2626',
     border: '#fecaca',
     title: '紅區 危急',
     sub: '第一優先 IMMEDIATE',
@@ -724,7 +903,8 @@ const ZONE_STATIONS = {
     x: 4.2,
     z: 4.0,
     archHex: 0xeab308,
-    bg: '#ca8a04',
+    bg: '#b48208',
+    clayBg: '#eab308',
     border: '#fef08a',
     title: '黃區 緊急',
     sub: '第二優先 DELAYED',
@@ -779,7 +959,7 @@ export default function Hsinchu3DStage({
   const [weatherMode, setWeatherMode] = useState('day');
   const [activePreset, setActivePreset] = useState('OVERVIEW');
 
-  // 1. Initialize Three.js Diorama Engine + Load Blender 5.2 GLB Style Kit
+  // 1. Initialize Three.js Cinema Diorama Engine + Stream Blender GLBs & Poly Haven PBR Maps
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -805,19 +985,20 @@ export default function Hsinchu3DStage({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isClay ? 1.06 : 1.04;
+    renderer.toneMappingExposure = isClay ? 1.02 : 1.06;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(isClay ? 0xf5ebe0 : 0xdbe4ee);
-    scene.fog = new THREE.FogExp2(isClay ? 0xf5ebe0 : 0xdbe4ee, isClay ? 0.006 : 0.0075);
+    // Crisp sky background, ZERO milky fog washing out shadows in daytime!
+    scene.background = new THREE.Color(isClay ? 0xf2e6d8 : 0x2a313b);
+    scene.fog = null;
 
-    // Studio PMREM IBL Environment so Blender PBR glass, chrome & clay shading look rich and tactile!
+    // Controlled PMREM IBL for sleek windshield/chrome reflections WITHOUT washing out dark shadows!
     const pmremGen = new THREE.PMREMGenerator(renderer);
     const envRT = pmremGen.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = isClay ? 0.55 : 0.72;
+    scene.environmentIntensity = isClay ? 0.36 : 0.26;
 
     const camera = new THREE.PerspectiveCamera(34, wInit / hInit, 0.5, 220);
     camera.position.set(...presetsInit.OVERVIEW.pos);
@@ -831,16 +1012,17 @@ export default function Hsinchu3DStage({
     controls.minDistance = 13;
     controls.maxDistance = 68;
 
-    // Warm Golden Afternoon Lighting Rig
+    // Cinema Golden-Hour Lighting Rig (Strong Low-Angle Warm Sun vs Deep Cool Shadow Fill!)
     const hemiLight = new THREE.HemisphereLight(
-      isClay ? 0xfffbeb : 0xc8e4ff,
-      isClay ? 0xd6a67e : 0x525d6e,
-      isClay ? 0.92 : 0.78
+      isClay ? 0xfff5e0 : 0x89aacf,
+      isClay ? 0xb88b68 : 0x201c19,
+      isClay ? 0.62 : 0.42
     );
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(isClay ? 0xfff2d2 : 0xffe4b8, isClay ? 2.15 : 2.35);
-    dirLight.position.set(22, 28, 14);
+    // Low-angle afternoon golden sun casting dramatic crisp shadows across road & tarps!
+    const dirLight = new THREE.DirectionalLight(isClay ? 0xfff0cc : 0xffdda4, isClay ? 2.45 : 3.15);
+    dirLight.position.set(30, 21, 15);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
     dirLight.shadow.camera.left = -26;
@@ -848,32 +1030,49 @@ export default function Hsinchu3DStage({
     dirLight.shadow.camera.top = 26;
     dirLight.shadow.camera.bottom = -26;
     dirLight.shadow.bias = -0.0004;
+    dirLight.shadow.normalBias = 0.03;
     scene.add(dirLight);
 
-    const fireLight = new THREE.PointLight(0xff5500, 3.0, 18);
+    const fireLight = new THREE.PointLight(0xff5a00, 3.4, 18);
     fireLight.position.set(-2.0, 2.8, -11.0);
     scene.add(fireLight);
 
-    // Taiwanese Intersection Boulevard Ground
-    const roadTex = createBoulevardRoadTexture(isClay);
-    const groundPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(46, 44),
-      new THREE.MeshStandardMaterial({
-        map: roadTex,
-        roughness: isClay ? 0.86 : 0.72,
-        metalness: isClay ? 0.02 : 0.08
-      })
-    );
+    // Layer A: Real Poly Haven PBR Asphalt Base Plane (receives maps once loaded)
+    const groundBaseMat = new THREE.MeshStandardMaterial({
+      color: isClay ? 0x4c515b : 0x62676f,
+      roughness: isClay ? 0.86 : 0.85,
+      metalness: 0.02
+    });
+    const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(46, 44), groundBaseMat);
     groundPlane.rotation.x = -Math.PI / 2;
     groundPlane.receiveShadow = true;
     scene.add(groundPlane);
 
+    // Layer B: Crisp Weathered Taiwanese Street Markings Overlay (transparent over real asphalt!)
+    const markingsTex = createRoadMarkingsTexture(isClay);
+    const markingsPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(46, 44),
+      new THREE.MeshStandardMaterial({
+        map: markingsTex,
+        transparent: !isClay,
+        roughness: isClay ? 0.86 : 0.78,
+        metalness: 0.02,
+        polygonOffset: true,
+        polygonOffsetFactor: -1
+      })
+    );
+    markingsPlane.rotation.x = -Math.PI / 2;
+    markingsPlane.position.y = 0.012;
+    markingsPlane.receiveShadow = true;
+    scene.add(markingsPlane);
+
     const outerSurround = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 160),
-      new THREE.MeshStandardMaterial({ color: isClay ? 0xded2c3 : 0x454d59, roughness: 0.94 })
+      new THREE.PlaneGeometry(180, 180),
+      new THREE.MeshStandardMaterial({ color: isClay ? 0xd8cab8 : 0x2d323a, roughness: 0.96 })
     );
     outerSurround.rotation.x = -Math.PI / 2;
     outerSurround.position.y = -0.02;
+    outerSurround.receiveShadow = true;
     scene.add(outerSurround);
 
     const disasterHolder = new THREE.Group();
@@ -884,15 +1083,15 @@ export default function Hsinchu3DStage({
     const smokeGeo = isClay ? new THREE.SphereGeometry(0.95, 16, 14) : new THREE.DodecahedronGeometry(0.9, 1);
     for (let i = 0; i < 10; i++) {
       const smMat = new THREE.MeshStandardMaterial({
-        color: isClay ? 0xf8fafc : 0x64748b,
+        color: isClay ? 0xf8fafc : 0x4b5563,
         transparent: true,
-        opacity: isClay ? 0.74 : 0.42,
+        opacity: isClay ? 0.74 : 0.48,
         roughness: 1
       });
       const puff = new THREE.Mesh(smokeGeo, smMat);
       puff.position.set(-2.0 + (Math.random() - 0.5) * 4.0, 1 + i * 0.9, -11.2 + (Math.random() - 0.5) * 2.2);
       scene.add(puff);
-      smokePuffs.push({ mesh: puff, phase: i * 0.72, baseOpacity: isClay ? 0.78 : 0.44 });
+      smokePuffs.push({ mesh: puff, phase: i * 0.72, baseOpacity: isClay ? 0.78 : 0.48 });
     }
 
     // Diagonal Rainfall
@@ -918,7 +1117,7 @@ export default function Hsinchu3DStage({
     rainLines.visible = false;
     scene.add(rainLines);
 
-    // Selection Halo Texture
+    // Selection Halo
     const haloCanvas = document.createElement('canvas');
     haloCanvas.width = 128;
     haloCanvas.height = 128;
@@ -1022,7 +1221,7 @@ export default function Hsinchu3DStage({
       }
       controls.update();
 
-      fireLight.intensity = 2.6 + Math.sin(t * 11) * 0.7 + Math.cos(t * 17) * 0.3;
+      fireLight.intensity = 2.8 + Math.sin(t * 11) * 0.8 + Math.cos(t * 17) * 0.35;
       smokePuffs.forEach((p) => {
         const cycle = (t * 0.95 + p.phase) % 7.5;
         p.mesh.position.y = 1.2 + cycle * 1.05;
@@ -1059,7 +1258,6 @@ export default function Hsinchu3DStage({
         emt.position.y = 0.04 + Math.abs(Math.sin(t * 4.5 + idx)) * 0.06;
       });
 
-      // Animate Blender 119 Ambulances: driving, swinging hinged Door_L/Door_R outward, Gurney & strobes!
       vehicleNodes.forEach((vNode, idx) => {
         const g = vNode.group;
         g.position.x += (vNode.targetX - g.position.x) * 0.085;
@@ -1081,10 +1279,10 @@ export default function Hsinchu3DStage({
         const flashSpeed = vNode.isMoving ? 9.5 : 4.5;
         const phase = Math.floor(t * flashSpeed + idx) % 2 === 0;
         if (g.userData.sirenRedMat) {
-          g.userData.sirenRedMat.emissiveIntensity = phase ? 3.2 : 0.25;
+          g.userData.sirenRedMat.emissiveIntensity = phase ? 3.4 : 0.25;
         }
         if (g.userData.sirenBlueMat) {
-          g.userData.sirenBlueMat.emissiveIntensity = !phase ? 3.2 : 0.25;
+          g.userData.sirenBlueMat.emissiveIntensity = !phase ? 3.4 : 0.25;
         }
 
         g.visible = Math.abs(g.position.x) < 34;
@@ -1103,6 +1301,7 @@ export default function Hsinchu3DStage({
       dirLight,
       rainLines,
       groundPlane,
+      markingsPlane,
       disasterHolder,
       loadedScenarioId: null,
       patientNodes,
@@ -1114,22 +1313,32 @@ export default function Hsinchu3DStage({
       isClay
     };
 
-    // Stream Blender 5.2 GLB kit (~780KB total) and populate scene!
-    loadStyleKit(style).then((kit) => {
+    // Load Blender GLB kit + Poly Haven PBR textures in parallel!
+    Promise.all([loadStyleKit(style), isClay ? Promise.resolve(null) : loadPolyHavenPBR()]).then(([kit, pbr]) => {
       if (cancelled || !engineRef.current) return;
       engineRef.current.kit = kit;
 
-      // Populate Blender shophouses, trees, scooters, ICP van, triage tent & firefighters
+      // Bind Real Poly Haven Asphalt Diffuse + Normal + Roughness onto ground in Realistic mode!
+      if (!isClay && pbr) {
+        if (pbr.asphaltDiff) groundBaseMat.map = pbr.asphaltDiff;
+        if (pbr.asphaltNor) {
+          groundBaseMat.normalMap = pbr.asphaltNor;
+          groundBaseMat.normalScale = new THREE.Vector2(1.4, 1.4);
+        }
+        if (pbr.asphaltRough) groundBaseMat.roughnessMap = pbr.asphaltRough;
+        groundBaseMat.color.setHex(0xc8cdd4);
+        groundBaseMat.needsUpdate = true;
+      }
+
       buildBlenderUrbanBackdrop(scene, kit, isClay);
 
-      // Populate 4 Blender wrinkled/clay triage tarps
       Object.values(ZONE_STATIONS).forEach((cfg) => {
-        scene.add(buildBlenderTriagePad(kit, cfg, isClay));
+        scene.add(buildBlenderTriagePad(kit, cfg, isClay, pbr));
       });
 
-      // Populate Kneeling EMT Blender Pool
       for (let e = 0; e < 14; e++) {
         const emtMesh = cloneModel(kit.human_emt_kneel);
+        emtMesh.add(createContactShadow(1.05, 1.05, 0.5));
         emtMesh.visible = false;
         scene.add(emtMesh);
         emtPool.push(emtMesh);
@@ -1152,38 +1361,44 @@ export default function Hsinchu3DStage({
     };
   }, [style, isClay]);
 
-  // 2. Sync Weather & Atmosphere ('day' | 'dusk' | 'rain_night')
+  // 2. Sync Cinema Weather & Atmosphere ('day' = Golden Hour | 'dusk' = Deep Sunset | 'rain_night')
   useEffect(() => {
     const eng = engineRef.current;
     if (!eng) return;
 
     if (weatherMode === 'rain_night') {
-      eng.scene.background.setHex(0x111a2a);
-      eng.scene.fog.color.setHex(0x111a2a);
-      eng.scene.environmentIntensity = 0.28;
-      eng.hemiLight.intensity = 0.55;
+      eng.scene.background.setHex(0x0c1320);
+      eng.scene.fog = new THREE.FogExp2(0x0c1320, 0.011);
+      eng.scene.environmentIntensity = 0.22;
+      eng.hemiLight.intensity = 0.38;
       eng.dirLight.color.setHex(0x93c5fd);
-      eng.dirLight.intensity = 1.2;
+      eng.dirLight.intensity = 1.45;
+      eng.dirLight.position.set(22, 26, 16);
       eng.rainLines.visible = true;
-      eng.groundPlane.material.roughness = isClay ? 0.52 : 0.25;
+      eng.groundPlane.material.roughness = 0.26;
+      eng.markingsPlane.material.roughness = 0.28;
     } else if (weatherMode === 'dusk') {
-      eng.scene.background.setHex(isClay ? 0x4c352a : 0x2c3648);
-      eng.scene.fog.color.setHex(isClay ? 0x4c352a : 0x2c3648);
-      eng.scene.environmentIntensity = 0.45;
-      eng.hemiLight.intensity = 0.72;
-      eng.dirLight.color.setHex(0xfdba74);
-      eng.dirLight.intensity = 1.9;
+      eng.scene.background.setHex(isClay ? 0x3b2820 : 0x1e2532);
+      eng.scene.fog = null;
+      eng.scene.environmentIntensity = 0.24;
+      eng.hemiLight.intensity = 0.42;
+      eng.dirLight.color.setHex(0xffb46e);
+      eng.dirLight.intensity = 2.85;
+      eng.dirLight.position.set(34, 15, 14); // Dramatic long sunset shadows!
       eng.rainLines.visible = false;
-      eng.groundPlane.material.roughness = isClay ? 0.78 : 0.5;
+      eng.groundPlane.material.roughness = isClay ? 0.78 : 0.72;
+      eng.markingsPlane.material.roughness = isClay ? 0.78 : 0.70;
     } else {
-      eng.scene.background.setHex(isClay ? 0xf5ebe0 : 0xdbe4ee);
-      eng.scene.fog.color.setHex(isClay ? 0xf5ebe0 : 0xdbe4ee);
-      eng.scene.environmentIntensity = isClay ? 0.55 : 0.72;
-      eng.hemiLight.intensity = isClay ? 0.92 : 0.78;
-      eng.dirLight.color.setHex(isClay ? 0xfff2d2 : 0xffe4b8);
-      eng.dirLight.intensity = isClay ? 2.15 : 2.35;
+      eng.scene.background.setHex(isClay ? 0xf2e6d8 : 0x2a313b);
+      eng.scene.fog = null;
+      eng.scene.environmentIntensity = isClay ? 0.36 : 0.26;
+      eng.hemiLight.intensity = isClay ? 0.62 : 0.42;
+      eng.dirLight.color.setHex(isClay ? 0xfff0cc : 0xffdda4);
+      eng.dirLight.intensity = isClay ? 2.45 : 3.15;
+      eng.dirLight.position.set(30, 21, 15);
       eng.rainLines.visible = false;
-      eng.groundPlane.material.roughness = isClay ? 0.86 : 0.72;
+      eng.groundPlane.material.roughness = isClay ? 0.86 : 0.85;
+      eng.markingsPlane.material.roughness = isClay ? 0.86 : 0.78;
     }
   }, [weatherMode, style, isClay]);
 
@@ -1223,9 +1438,10 @@ export default function Hsinchu3DStage({
 
           const shirtPalette = isClay
             ? [0x38bdf8, 0xf97316, 0xa855f7, 0x10b981, 0xec4899, 0x3b82f6]
-            : [0x0d9488, 0x6366f1, 0x64748b, 0x9333ea, 0x0284c7, 0xbe185d];
+            : [0x0f766e, 0x4338ca, 0x475569, 0x7e22ce, 0x0369a1, 0x9f1239];
           const group = new THREE.Group();
           group.add(buildBlenderPatient(desiredPose, kit, shirtPalette[p.id % shirtPalette.length]));
+          group.add(createContactShadow(desiredPose === 'supine' ? 1.1 : 0.95, desiredPose === 'supine' ? 2.1 : 1.0, 0.55));
           group.userData = { patientId: p.id };
 
           const haloMesh = new THREE.Mesh(
@@ -1236,15 +1452,14 @@ export default function Hsinchu3DStage({
           haloMesh.visible = false;
           group.add(haloMesh);
 
-          // White cloth sheet for covered Black-zone patients
           const sheetGroup = new THREE.Group();
           const mainSheet = new THREE.Mesh(
             new THREE.CapsuleGeometry(0.32, 1.05, 6, 12),
-            new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 })
+            new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.92 })
           );
           mainSheet.rotation.x = Math.PI / 2;
           mainSheet.scale.set(1.15, 1.0, 0.52);
-          mainSheet.position.y = 0.22;
+          mainSheet.position.y = 0.28;
           sheetGroup.add(mainSheet);
           sheetGroup.visible = false;
           group.add(sheetGroup);
@@ -1255,8 +1470,8 @@ export default function Hsinchu3DStage({
           const badgeTex = new THREE.CanvasTexture(badgeCanvas);
           badgeTex.colorSpace = THREE.SRGBColorSpace;
           const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, depthTest: false }));
-          sprite.scale.set(isClay ? 1.9 : 1.75, isClay ? 1.9 : 1.75, 1);
-          sprite.position.set(0, desiredPose === 'sitting' ? 2.2 : 1.9, 0);
+          sprite.scale.set(isClay ? 1.9 : 1.72, isClay ? 1.9 : 1.72, 1);
+          sprite.position.set(0, desiredPose === 'sitting' ? 2.2 : 1.95, 0);
           group.add(sprite);
 
           const prevPos = node ? node.group.position.clone() : new THREE.Vector3(-4.5 + (p.id % 4) * 2.8, 0.08, -6.5);
@@ -1323,7 +1538,6 @@ export default function Hsinchu3DStage({
       }
     });
 
-    // Line up Blender Taiwan 119 Ambulances along the Foreground Yellow Cross-Hatch Grid
     const totalCols = Math.min(5, Math.max(3, vehicles.length));
     vehicles.forEach((v, idx) => {
       let vNode = vehicleNodes.get(v.id);
@@ -1333,7 +1547,7 @@ export default function Hsinchu3DStage({
       const bayZ = 10.6;
 
       if (!vNode) {
-        const group = buildBlenderAmbulance(v, kit);
+        const group = buildBlenderAmbulance(v, kit, isClay);
         group.position.set(v.arriving ? 28 : bayX, 0.02, v.arriving ? 12.6 : bayZ);
         group.rotation.y = v.arriving ? -Math.PI / 2 : -0.14;
         scene.add(group);
@@ -1396,7 +1610,7 @@ export default function Hsinchu3DStage({
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: isClay ? '#e7d9c9' : '#1e293b'
+        backgroundColor: isClay ? '#e7d9c9' : '#1e2530'
       }}
     >
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
@@ -1417,7 +1631,7 @@ export default function Hsinchu3DStage({
             pointerEvents: 'none'
           }}
         >
-          ⏳ 載入 Blender 3D 場景模型中...
+          ⏳ 載入寫實 PBR 3D 場景中...
         </div>
       )}
 
@@ -1446,7 +1660,7 @@ export default function Hsinchu3DStage({
         </div>
       )}
 
-      {/* Compact Translucent Floating Right-Edge Camera & Atmosphere Controls */}
+      {/* Compact Translucent Floating Right-Edge Controls */}
       <div
         style={{
           position: 'absolute',
