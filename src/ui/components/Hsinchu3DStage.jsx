@@ -1,65 +1,137 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RotateCcw, CloudRain, Sun, Sunset, Megaphone, Compass, Camera } from 'lucide-react';
 import { useSkin } from '../theme/SkinContext';
 
-/**
- * Taiwanese Intersection Road Texture (Style-Aware: Realistic Weathered Asphalt vs Smooth Clay Road)
- */
+// ============================================================================
+// Blender 5.2 GLB Asset Kit Loader (Cached per Style: 'realistic' | 'clay')
+// ============================================================================
+const MODEL_KEYS = [
+  'ambulance',
+  'fire_truck',
+  'icp_van',
+  'scooter',
+  'shophouse',
+  'tarp',
+  'train_coach',
+  'tree',
+  'triage_tent',
+  'human_emt_kneel',
+  'human_firefighter',
+  'human_supine',
+  'human_sitting'
+];
+
+const styleKitCache = new Map();
+const gltfLoader = new GLTFLoader();
+
+function loadStyleKit(style) {
+  const folder = style === 'clay' ? 'clay' : 'realistic';
+  if (styleKitCache.has(folder)) return styleKitCache.get(folder);
+
+  const promise = Promise.all(
+    MODEL_KEYS.map(
+      (key) =>
+        new Promise((resolve) => {
+          gltfLoader.load(
+            `/models/${folder}/${key}.glb`,
+            (gltf) => {
+              gltf.scene.traverse((child) => {
+                if (child.isMesh) {
+                  child.castShadow = true;
+                  child.receiveShadow = true;
+                }
+              });
+              resolve([key, gltf.scene]);
+            },
+            undefined,
+            (err) => {
+              console.warn(`[AllHazards 3D] Failed to load /models/${folder}/${key}.glb`, err);
+              resolve([key, null]);
+            }
+          );
+        })
+    )
+  ).then((entries) => Object.fromEntries(entries));
+
+  styleKitCache.set(folder, promise);
+  return promise;
+}
+
+function cloneModel(template) {
+  if (!template) return new THREE.Group();
+  const clone = template.clone(true);
+  clone.traverse((child) => {
+    if (child.isMesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+    }
+  });
+  return clone;
+}
+
+// ============================================================================
+// Procedural Road, Signboard & Stencil Textures (Applied onto Blender Meshes!)
+// ============================================================================
 function createBoulevardRoadTexture(isClay = false) {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 1024;
   const ctx = c.getContext('2d');
 
-  // Base road asphalt
-  ctx.fillStyle = isClay ? '#4b5059' : '#3a404a';
+  // Rich weathered Taiwanese asphalt vs smooth warm charcoal clay road
+  ctx.fillStyle = isClay ? '#4d525c' : '#393f49';
   ctx.fillRect(0, 0, 1024, 1024);
 
-  // Subtle asphalt aggregate grain
-  const grainCount = isClay ? 1800 : 6500;
+  const grainCount = isClay ? 1800 : 7500;
   for (let i = 0; i < grainCount; i++) {
-    const v = isClay ? 68 + Math.floor(Math.random() * 16) : 44 + Math.floor(Math.random() * 28);
-    ctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
+    const v = isClay ? 70 + Math.floor(Math.random() * 14) : 42 + Math.floor(Math.random() * 30);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
     ctx.fillRect(Math.random() * 1024, Math.random() * 1024, isClay ? 3 : 2, isClay ? 3 : 2);
   }
 
-  // Top & Side Sidewalk Concrete Aprons
-  ctx.fillStyle = isClay ? '#d6c7b2' : '#7b8089';
-  ctx.fillRect(0, 0, 1024, 128);
-  // Subtle sidewalk tile joints
-  ctx.strokeStyle = isClay ? 'rgba(120, 100, 80, 0.16)' : 'rgba(30, 41, 59, 0.22)';
+  // Subtle weathered road patches (realistic style)
+  if (!isClay) {
+    ctx.fillStyle = 'rgba(20, 24, 30, 0.16)';
+    ctx.fillRect(180, 200, 140, 220);
+    ctx.fillRect(620, 310, 180, 190);
+  }
+
+  // North Sidewalk Concrete Apron
+  ctx.fillStyle = isClay ? '#d8c9b4' : '#7b8088';
+  ctx.fillRect(0, 0, 1024, 132);
+  ctx.strokeStyle = isClay ? 'rgba(120, 96, 72, 0.16)' : 'rgba(30, 41, 59, 0.24)';
   ctx.lineWidth = 2;
   for (let x = 0; x < 1024; x += 48) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x, 128);
+    ctx.lineTo(x, 132);
     ctx.stroke();
   }
-  // Red no-parking curb line
   ctx.fillStyle = isClay ? '#ef4444' : '#dc2626';
-  ctx.fillRect(0, 128, 1024, 8);
+  ctx.fillRect(0, 132, 1024, 8);
 
-  // Double yellow road divider line down the center (runs neatly between Left/Right triage tarps!)
+  // Double yellow road divider line down center
   ctx.fillStyle = isClay ? '#facc15' : '#eab308';
-  ctx.fillRect(500, 142, 8, 565);
-  ctx.fillRect(516, 142, 8, 565);
+  ctx.fillRect(500, 146, 8, 558);
+  ctx.fillRect(516, 146, 8, 558);
 
-  // White zebra crosswalks (Left, Right, and Bottom staging boundary)
+  // White zebra crosswalks (Left, Right & Staging divider)
   ctx.fillStyle = isClay ? 'rgba(255, 251, 240, 0.94)' : 'rgba(241, 245, 249, 0.86)';
   for (let y = 185; y < 650; y += 52) {
     ctx.fillRect(46, y, 100, 26);
     ctx.fillRect(878, y, 100, 26);
   }
-  // Horizontal pedestrian stripes separating triage area & ambulance staging
   for (let x = 155; x < 870; x += 44) {
     ctx.fillRect(x, 666, 22, 46);
   }
 
   // Foreground Yellow Cross-Hatched Keep-Clear Staging Box (網狀線)
   ctx.save();
-  ctx.strokeStyle = isClay ? 'rgba(250, 204, 21, 0.88)' : 'rgba(234, 179, 8, 0.78)';
+  ctx.strokeStyle = isClay ? 'rgba(250, 204, 21, 0.88)' : 'rgba(234, 179, 8, 0.8)';
   ctx.lineWidth = isClay ? 9 : 7;
   ctx.strokeRect(110, 728, 804, 248);
   ctx.beginPath();
@@ -77,9 +149,8 @@ function createBoulevardRoadTexture(isClay = false) {
   }
   ctx.restore();
 
-  // Tire skid marks (realistic mode only)
   if (!isClay) {
-    ctx.strokeStyle = 'rgba(15, 18, 24, 0.52)';
+    ctx.strokeStyle = 'rgba(15, 18, 24, 0.5)';
     ctx.lineWidth = 9;
     ctx.beginPath();
     ctx.moveTo(150, 290);
@@ -91,7 +162,6 @@ function createBoulevardRoadTexture(isClay = false) {
     ctx.stroke();
   }
 
-  // Manhole covers
   [
     [512, 412],
     [230, 580],
@@ -112,40 +182,30 @@ function createBoulevardRoadTexture(isClay = false) {
   return tex;
 }
 
-/**
- * Storefront / Tent Signboard Texture
- */
 function makeSignboardTexture(text, subtext, bgHex, fgHex = '#ffffff', accentHex = '#fde047') {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 160;
   const ctx = c.getContext('2d');
-
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 512, 160);
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 10;
   ctx.strokeRect(6, 6, 500, 148);
-
   ctx.fillStyle = fgHex;
   ctx.font = '900 56px "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(text, 256, subtext ? 82 : 102);
-
   if (subtext) {
     ctx.fillStyle = accentHex;
     ctx.font = '800 28px "PingFang TC", "Microsoft JhengHei", sans-serif';
     ctx.fillText(subtext, 256, 128);
   }
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-/**
- * Vertical Taiwanese Street Signboard Texture (e.g., 龍門棋院 / 新竹米粉)
- */
 function makeVerticalSignTexture(chars, bgHex, fgHex = '#ffffff') {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -156,36 +216,28 @@ function makeVerticalSignTexture(chars, bgHex, fgHex = '#ffffff') {
   ctx.strokeStyle = 'rgba(255,255,255,0.45)';
   ctx.lineWidth = 6;
   ctx.strokeRect(6, 6, 116, 372);
-
   ctx.fillStyle = fgHex;
   ctx.font = '900 58px "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const arr = [...chars].slice(0, 4);
-  arr.forEach((ch, idx) => {
+  [...chars].slice(0, 4).forEach((ch, idx) => {
     ctx.fillText(ch, 64, 62 + idx * 86);
   });
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-/**
- * Triage Tarp / Clay Mat Texture with Authentic Taiwanese Stencil Typography
- */
 function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ffffff', isClay = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
-
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Realistic woven cloth grid & soft crease shading vs clean matte clay
   if (!isClay) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 512; i += 12) {
       ctx.beginPath();
@@ -197,47 +249,42 @@ function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ff
       ctx.lineTo(512, i);
       ctx.stroke();
     }
-    for (let i = 0; i < 18; i++) {
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.1)';
-      ctx.lineWidth = 8 + (i % 3) * 4;
+    for (let i = 0; i < 16; i++) {
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.09)';
+      ctx.lineWidth = 10;
       ctx.beginPath();
-      ctx.moveTo(0, i * 30);
-      ctx.bezierCurveTo(160, i * 30 + 12, 350, i * 30 - 12, 512, i * 30);
+      ctx.moveTo(0, i * 34);
+      ctx.bezierCurveTo(160, i * 34 + 12, 350, i * 34 - 12, 512, i * 34);
       ctx.stroke();
     }
   } else {
-    // Soft clay quilt stitching border
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.24)';
     ctx.lineWidth = 8;
     ctx.setLineDash([18, 12]);
     ctx.strokeRect(24, 24, 464, 464);
     ctx.setLineDash([]);
   }
 
-  // Crisp outer hem border
   ctx.strokeStyle = borderHex;
   ctx.lineWidth = isClay ? 18 : 14;
   ctx.strokeRect(8, 8, 496, 496);
 
-  // Stencil Title & Priority Label
   ctx.fillStyle = textHex;
   ctx.font = '900 58px "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(title, 34, 76);
+  ctx.fillText(title, 34, 78);
 
   ctx.font = '800 30px "PingFang TC", "Microsoft JhengHei", sans-serif';
   ctx.globalAlpha = 0.92;
-  ctx.fillText(subtitle, 34, 118);
+  ctx.fillText(subtitle, 34, 120);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = 4;
+  tex.flipY = false; // Blender glTF UV convention
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-/**
- * Clean Circular Radial Patient Status Marker Sprite
- */
 function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, 160, 160);
@@ -272,7 +319,6 @@ function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) 
   const cy = 66;
   const r = 38;
 
-  // Outer white/highlight backing disc + pointer caret
   ctx.fillStyle = isSelected ? (isClay ? '#fb923c' : '#38bdf8') : '#ffffff';
   ctx.beginPath();
   ctx.arc(cx, cy, r + 9, 0, Math.PI * 2);
@@ -285,13 +331,11 @@ function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) 
   ctx.closePath();
   ctx.fill();
 
-  // Core colored circle
   ctx.fillStyle = coreBg;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // Radial HP arc
   if (status !== 'black') {
     ctx.strokeStyle = 'rgba(255,255,255,0.92)';
     ctx.lineWidth = 6;
@@ -306,7 +350,6 @@ function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) 
   ctx.textBaseline = 'middle';
   ctx.fillText(symbol, cx, cy + 2);
 
-  // Compact #ID pill
   ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
   ctx.beginPath();
   ctx.roundRect(46, 126, 68, 25, 10);
@@ -316,326 +359,184 @@ function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) 
   ctx.fillText(`#${patient.id}`, cx, 140);
 }
 
-/**
- * Style-Aware Triage Zone Pad:
- * - Style 1 ('realistic'): Subdivided cloth-wrinkled fabric tarp + beige corner sandbags + zone flag + O2/trauma props
- * - Style 3 ('clay'): Plump matte clay cushion mat + rounded corner pillows + colorful miniature bunting flags!
- */
-function createTriageZonePad({ x, z, w, d, archColorHex, deckTex, isCritical = false, isClay = false }) {
+// ============================================================================
+// Blender GLB Assemblers (Scene Environment, Disasters, Vehicles & Humans)
+// ============================================================================
+function buildBlenderTriagePad(kit, cfg, isClay) {
   const group = new THREE.Group();
-  group.position.set(x, 0, z);
+  group.position.set(cfg.x, 0, cfg.z);
 
-  if (!isClay) {
-    // Style 1: Realistically wrinkled fabric tarp laid directly on the asphalt
-    const tarpGeo = new THREE.PlaneGeometry(w, d, 18, 18);
-    tarpGeo.rotateX(-Math.PI / 2);
-    const posAttr = tarpGeo.attributes.position;
-    for (let i = 0; i < posAttr.count; i++) {
-      const vx = posAttr.getX(i);
-      const vz = posAttr.getZ(i);
-      const edgeFactor =
-        Math.min(1, (w / 2 - Math.abs(vx)) * 0.9) * Math.min(1, (d / 2 - Math.abs(vz)) * 0.9);
-      const wave =
-        (Math.sin(vx * 2.1 + vz * 1.4) * 0.032 +
-          Math.cos(vx * 3.8 - vz * 2.7) * 0.018 +
-          Math.sin(vz * 4.5) * 0.012) *
-        (0.35 + edgeFactor * 0.65);
-      posAttr.setY(i, 0.065 + wave);
+  const tarpModel = cloneModel(kit.tarp);
+  const deckTex = makeTriageTarpTexture(cfg.bg, cfg.border, cfg.title, cfg.sub, cfg.fg, isClay);
+  tarpModel.traverse((child) => {
+    if (child.isMesh && child.name.includes('Tarp_Cloth')) {
+      child.material = new THREE.MeshStandardMaterial({
+        map: deckTex,
+        roughness: isClay ? 0.86 : 0.82,
+        metalness: 0.02
+      });
     }
-    tarpGeo.computeVertexNormals();
+  });
+  group.add(tarpModel);
 
-    const tarpMat = new THREE.MeshStandardMaterial({
-      map: deckTex,
-      roughness: 0.84,
-      metalness: 0.02
-    });
-    const tarpMesh = new THREE.Mesh(tarpGeo, tarpMat);
-    tarpMesh.receiveShadow = true;
-    tarpMesh.castShadow = true;
-    group.add(tarpMesh);
-
-    // Realistic contoured beige sandbags weighting the 4 corners
-    const sandbagMat = new THREE.MeshStandardMaterial({ color: 0xcbb99d, roughness: 0.92 });
-    [
-      [-w / 2 + 0.35, -d / 2 + 0.35, 0.35],
-      [w / 2 - 0.35, -d / 2 + 0.35, -0.35],
-      [-w / 2 + 0.35, d / 2 - 0.35, -0.35],
-      [w / 2 - 0.35, d / 2 - 0.35, 0.35]
-    ].forEach(([sx, sz, rot]) => {
-      const sb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), sandbagMat);
-      sb.scale.set(1.25, 0.48, 0.72);
-      sb.position.set(sx, 0.14, sz);
-      sb.rotation.y = rot;
-      sb.castShadow = true;
-      sb.receiveShadow = true;
-      group.add(sb);
-    });
-  } else {
-    // Style 3: Plump rounded matte clay mat + cute corner cushions + bunting string
-    const matBody = new THREE.Mesh(
-      new THREE.BoxGeometry(w, 0.22, d),
-      [
-        new THREE.MeshStandardMaterial({ color: archColorHex, roughness: 0.82 }),
-        new THREE.MeshStandardMaterial({ color: archColorHex, roughness: 0.82 }),
-        new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.82 }),
-        new THREE.MeshStandardMaterial({ color: archColorHex, roughness: 0.82 }),
-        new THREE.MeshStandardMaterial({ color: archColorHex, roughness: 0.82 }),
-        new THREE.MeshStandardMaterial({ color: archColorHex, roughness: 0.82 })
-      ]
-    );
-    matBody.position.y = 0.12;
-    matBody.receiveShadow = true;
-    matBody.castShadow = true;
-    group.add(matBody);
-
-    // Cute rounded clay sandbags
-    const pillowMat = new THREE.MeshStandardMaterial({ color: 0xe7d5be, roughness: 0.88 });
-    [
-      [-w / 2 + 0.22, -d / 2 + 0.22],
-      [w / 2 - 0.22, -d / 2 + 0.22],
-      [-w / 2 + 0.22, d / 2 - 0.22],
-      [w / 2 - 0.22, d / 2 - 0.22]
-    ].forEach(([sx, sz]) => {
-      const p = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), pillowMat);
-      p.scale.set(1.1, 0.58, 0.9);
-      p.position.set(sx, 0.2, sz);
-      p.castShadow = true;
-      group.add(p);
-    });
-
-    // Miniature corner posts + colorful triangular bunting flags along top edge!
-    const postMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 });
-    [-w / 2 - 0.18, w / 2 + 0.18].forEach((px) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.35, 10), postMat);
-      post.position.set(px, 0.68, -d / 2 - 0.15);
-      post.castShadow = true;
-      group.add(post);
-    });
-    const buntingColors = [0xef4444, 0xfacc15, 0x22c55e, 0x38bdf8, 0xf97316];
-    for (let i = 0; i < 6; i++) {
-      const t = (i + 0.5) / 6;
-      const bx = -w / 2 + t * w;
-      const sag = Math.sin(t * Math.PI) * 0.18;
-      const pennant = new THREE.Mesh(
-        new THREE.ConeGeometry(0.18, 0.34, 3),
-        new THREE.MeshStandardMaterial({ color: buntingColors[i % buntingColors.length], roughness: 0.72 })
-      );
-      pennant.rotation.x = Math.PI;
-      pennant.position.set(bx, 1.12 - sag, -d / 2 - 0.15);
-      group.add(pennant);
-    }
-  }
-
-  // Zone Signpost Flag
-  const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.045, 0.045, 2.0, 8),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: isClay ? 0.1 : 0.6, roughness: isClay ? 0.65 : 0.35 })
-  );
-  pole.position.set(-w / 2 - 0.3, 1.0, -d / 2 + 0.35);
-  group.add(pole);
-
+  // Zone flag on Blender flagpole
   const flag = new THREE.Mesh(
-    new THREE.BoxGeometry(0.82, 0.44, 0.06),
-    new THREE.MeshStandardMaterial({ color: archColorHex, roughness: isClay ? 0.78 : 0.5 })
+    new THREE.BoxGeometry(0.84, 0.44, 0.05),
+    new THREE.MeshStandardMaterial({ color: cfg.archHex, roughness: isClay ? 0.78 : 0.5 })
   );
-  flag.position.set(-w / 2 + 0.08, 1.82, -d / 2 + 0.35);
+  flag.position.set(-2.95, 1.82, -2.2);
   flag.castShadow = true;
   group.add(flag);
-
-  // Red medical kits beside zone
-  const bagMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: isClay ? 0.75 : 0.48 });
-  const bag = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.32, 0.36), bagMat);
-  bag.position.set(w / 2 + 0.38, 0.18, 0.4);
-  bag.castShadow = true;
-  group.add(bag);
-
-  if (isCritical) {
-    const o2Mat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: isClay ? 0.68 : 0.32 });
-    [-0.22, 0.18].forEach((oz) => {
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.88, 12), o2Mat);
-      cyl.position.set(-w / 2 - 0.38, 0.46, oz + 0.6);
-      cyl.castShadow = true;
-      group.add(cyl);
-    });
-  }
 
   return group;
 }
 
-/**
- * White Pop-Up Triage Station Tent ("檢傷站")
- */
-function createPopUpTriageTent(isClay = false) {
-  const g = new THREE.Group();
-  g.position.set(8.6, 0, -6.2);
-
-  const legMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: isClay ? 0.1 : 0.65, roughness: 0.45 });
-  [
-    [-1.7, -1.7],
-    [1.7, -1.7],
-    [-1.7, 1.7],
-    [1.7, 1.7]
-  ].forEach(([lx, lz]) => {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.35, 8), legMat);
-    leg.position.set(lx, 1.18, lz);
-    leg.castShadow = true;
-    g.add(leg);
-  });
-
-  // Sloped white canopy pyramid
-  const canopy = new THREE.Mesh(
-    new THREE.ConeGeometry(2.72, 1.05, 4),
-    new THREE.MeshStandardMaterial({ color: isClay ? 0xfffbeb : 0xf8fafc, roughness: isClay ? 0.82 : 0.62 })
-  );
-  canopy.rotation.y = Math.PI / 4;
-  canopy.position.y = 2.88;
-  canopy.castShadow = true;
-  canopy.receiveShadow = true;
-  g.add(canopy);
-
-  // Front banner valance ("檢傷站")
-  const bannerTex = makeSignboardTexture('檢 傷 站', '', '#ffffff', '#dc2626', '#dc2626');
-  const valance = new THREE.Mesh(
-    new THREE.BoxGeometry(3.65, 0.56, 0.12),
-    new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.6 })
-  );
-  valance.position.set(0, 2.25, 1.82);
-  g.add(valance);
-
-  // Folding medical table inside tent
-  const tableTop = new THREE.Mesh(
-    new THREE.BoxGeometry(2.1, 0.1, 0.85),
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 })
-  );
-  tableTop.position.set(0, 0.82, 0);
-  tableTop.castShadow = true;
-  g.add(tableTop);
-
-  // Red first-aid box on table
-  const kit = new THREE.Mesh(
-    new THREE.BoxGeometry(0.45, 0.24, 0.34),
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 })
-  );
-  kit.position.set(-0.45, 0.98, 0.05);
-  g.add(kit);
-
-  return g;
-}
-
-/**
- * Parked Taiwanese Scooters along Sidewalk Bay
- */
-function createScooterRow(isClay = false) {
-  const row = new THREE.Group();
-  const colors = [0xef4444, 0x3b82f6, 0xf8fafc, 0x1e293b, 0x10b981, 0xf59e0b];
-
-  const positions = [
-    [-12.2, -9.8, 0.2],
-    [-11.1, -9.8, 0.15],
-    [-10.0, -9.8, 0.25],
-    [11.4, -9.8, -0.2],
-    [12.5, -9.8, -0.15],
-    [13.6, -9.8, -0.22]
+function buildBlenderUrbanBackdrop(scene, kit, isClay) {
+  const buildings = [
+    { x: -15.6, z: -17.8, sign: ['竹科生活館', '醫療器材・藥局', '#0e7490', '#ffffff', '#67e8f9'], vSign: ['竹科藥局', '#0e7490'], scaleY: 0.96 },
+    { x: -5.2, z: -18.0, sign: ['新竹城隍米粉', '貢丸湯・小吃', '#b91c1c', '#ffffff', '#fde047'], vSign: ['城隍米粉', '#b91c1c'], scaleY: 1.08 },
+    { x: 5.2, z: -18.0, sign: ['光復眼鏡中心', '專業驗光配鏡', '#1d4ed8', '#ffffff', '#93c5fd'], vSign: ['光復眼鏡', '#1d4ed8'], scaleY: 1.02 },
+    { x: 15.6, z: -17.8, sign: ['東門聯合診所', '家庭醫學・急診', '#047857', '#ffffff', '#a7f3d0'], vSign: ['東門診所', '#047857'], scaleY: 0.94 }
   ];
 
-  positions.forEach(([sx, sz, rot], idx) => {
-    const s = new THREE.Group();
-    s.position.set(sx, 0, sz);
-    s.rotation.y = rot;
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: colors[idx % colors.length],
-      roughness: isClay ? 0.75 : 0.35
-    });
-    const seatMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+  buildings.forEach((b) => {
+    const grp = new THREE.Group();
+    grp.position.set(b.x, 0, b.z);
+    const sh = cloneModel(kit.shophouse);
+    sh.scale.set(1.04, b.scaleY, 1.0);
+    grp.add(sh);
 
-    const body = new THREE.Mesh(
-      isClay ? new THREE.CapsuleGeometry(0.24, 0.55, 6, 10) : new THREE.BoxGeometry(0.44, 0.44, 1.05),
-      bodyMat
+    // Storefront horizontal + vertical Taiwanese signs mounted cleanly on the Blender arcade facade
+    const sTex = makeSignboardTexture(...b.sign);
+    const signBox = new THREE.Mesh(
+      new THREE.BoxGeometry(8.1, 1.25, 0.28),
+      new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.45 })
     );
-    if (isClay) body.rotation.x = Math.PI / 2;
-    body.position.set(0, 0.42, 0);
-    body.castShadow = true;
-    s.add(body);
+    signBox.position.set(0, 3.65, 3.28);
+    grp.add(signBox);
 
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.1, 0.12), seatMat);
-    handle.position.set(0, 0.92, 0.32);
-    s.add(handle);
+    const vTex = makeVerticalSignTexture(b.vSign[0], b.vSign[1]);
+    const vSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 3.5, 0.86),
+      new THREE.MeshStandardMaterial({ map: vTex, roughness: 0.45 })
+    );
+    vSign.position.set(4.15, 6.2, 3.65);
+    vSign.castShadow = true;
+    grp.add(vSign);
 
-    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.52, 0.2), bodyMat);
-    stem.position.set(0, 0.68, 0.34);
-    s.add(stem);
-
-    row.add(s);
+    scene.add(grp);
   });
 
-  return row;
+  // Sculpted Blender Street Trees
+  [
+    [-13.8, -12.6, 0.95],
+    [0.0, -12.8, 1.05],
+    [13.8, -12.6, 0.98],
+    [-15.0, 7.2, 1.0],
+    [15.0, 7.2, 1.0]
+  ].forEach(([tx, tz, sc], idx) => {
+    const t = cloneModel(kit.tree);
+    t.position.set(tx, 0, tz);
+    t.rotation.y = idx * 1.15;
+    t.scale.setScalar(sc);
+    scene.add(t);
+  });
+
+  // Blender White Pop-Up Triage Station Tent ("檢傷站")
+  const tent = new THREE.Group();
+  tent.position.set(9.0, 0, -6.4);
+  tent.add(cloneModel(kit.triage_tent));
+  const bannerTex = makeSignboardTexture('檢 傷 站', '', '#ffffff', '#dc2626', '#dc2626');
+  const valance = new THREE.Mesh(
+    new THREE.BoxGeometry(3.4, 0.52, 0.08),
+    new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.5 })
+  );
+  valance.position.set(0, 2.24, 1.92);
+  tent.add(valance);
+  scene.add(tent);
+
+  // Blender ICP Mobile Command Van (前進指揮車)
+  const icp = new THREE.Group();
+  icp.position.set(-12.6, 0, -2.0);
+  icp.rotation.y = 0.22;
+  icp.add(cloneModel(kit.icp_van));
+  const icpSign = makeSignboardTexture('前進指揮所 ICP', '新竹市消防局', '#0f172a', '#38bdf8', '#38bdf8');
+  const icpBoard = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.72, 0.1), new THREE.MeshBasicMaterial({ map: icpSign }));
+  icpBoard.position.set(0, 2.58, 0.25);
+  icp.add(icpBoard);
+  scene.add(icp);
+
+  // Blender Taiwanese Scooters parked neatly in bays with varied paint colors!
+  const scooterColors = [0xef4444, 0x2563eb, 0xf8fafc, 0x1e293b, 0x10b981, 0xf59e0b];
+  [
+    [-12.2, -9.8, 0.22],
+    [-11.1, -9.8, 0.16],
+    [-10.0, -9.8, 0.25],
+    [11.4, -9.8, -0.22],
+    [12.5, -9.8, -0.15],
+    [13.6, -9.8, -0.24]
+  ].forEach(([sx, sz, rot], idx) => {
+    const sc = cloneModel(kit.scooter);
+    sc.position.set(sx, 0, sz);
+    sc.rotation.y = rot;
+    sc.scale.setScalar(1.15);
+    sc.traverse((child) => {
+      if (child.isMesh && child.material?.name?.includes('ScooterBody')) {
+        child.material = child.material.clone();
+        child.material.color.setHex(scooterColors[idx % scooterColors.length]);
+      }
+    });
+    scene.add(sc);
+  });
+
+  // Standing Blender Firefighters with Yellow Spineboards at Hot-Zone Perimeter
+  [
+    [-8.8, -5.8, 0.35],
+    [-7.3, -6.1, 0.2]
+  ].forEach(([fx, fz, fy]) => {
+    const ff = cloneModel(kit.human_firefighter);
+    ff.position.set(fx, 0.04, fz);
+    ff.rotation.y = fy;
+    scene.add(ff);
+  });
 }
 
-/**
- * Scenario-Specific 3D Disaster Landmark in Hot Zone (Style-Aware)
- */
-function buildScenarioDisasterGroup(scenarioId, isClay = false) {
+function buildBlenderDisasterGroup(scenarioId, kit, isClay) {
   const g = new THREE.Group();
-  g.position.set(-2.2, 0, -11.4);
+  g.position.set(-1.6, 0, -11.4);
 
   const concreteMat = new THREE.MeshStandardMaterial({
     color: isClay ? 0xb5a898 : 0x6b7280,
-    roughness: isClay ? 0.88 : 0.86
-  });
-  const darkMetal = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: isClay ? 0.72 : 0.4,
-    metalness: isClay ? 0.08 : 0.55
+    roughness: 0.88
   });
 
   if (scenarioId === 'scenario_train') {
     const ballast = new THREE.Mesh(new THREE.BoxGeometry(22, 0.32, 3.8), concreteMat);
     ballast.position.y = 0.16;
+    ballast.receiveShadow = true;
     g.add(ballast);
 
-    const coachMat = new THREE.MeshStandardMaterial({
-      color: isClay ? 0xf8fafc : 0xe2e8f0,
-      roughness: isClay ? 0.76 : 0.32,
-      metalness: isClay ? 0.05 : 0.32
-    });
-    const stripeOrange = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: isClay ? 0.75 : 0.4 });
     [
-      [-4.0, 0.22, -0.32, 0.14],
-      [4.2, -0.3, 0.25, -0.2]
+      [-4.1, 1.38, -0.26, 0.18],
+      [4.2, -1.72, 0.22, -0.16]
     ].forEach(([cx, ry, rz, rx]) => {
-      const car = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(7.8, 2.4, 2.4), coachMat);
-      body.castShadow = true;
-      car.add(body);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(7.86, 0.42, 2.46), stripeOrange);
-      band.position.y = -0.2;
-      car.add(band);
-      const win = new THREE.Mesh(
-        new THREE.BoxGeometry(7.1, 0.68, 2.48),
-        new THREE.MeshBasicMaterial({ color: isClay ? 0x93c5fd : 0xfef08a })
-      );
-      win.position.y = 0.42;
-      car.add(win);
-      car.position.set(cx, 1.48, 0);
+      const car = cloneModel(kit.train_coach);
+      car.position.set(cx, 0.15, 0);
       car.rotation.set(rx, ry, rz);
       g.add(car);
     });
   } else if (scenarioId === 'scenario_chemical') {
-    const tankMat = new THREE.MeshStandardMaterial({
-      color: isClay ? 0xe2e8f0 : 0xcbd5e1,
-      roughness: isClay ? 0.72 : 0.28,
-      metalness: isClay ? 0.08 : 0.62
-    });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: isClay ? 0.12 : 0.65 });
     [-4.2, -0.6].forEach((tx, i) => {
-      const silo = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 4.8, 20), tankMat);
+      const silo = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 4.8, 24), tankMat);
       silo.position.set(tx, 2.35, 0);
-      silo.rotation.z = i === 1 ? 0.25 : 0;
+      silo.rotation.z = i === 1 ? 0.24 : 0;
       silo.castShadow = true;
       g.add(silo);
     });
     const deconArch = new THREE.Mesh(
-      new THREE.TorusGeometry(2.0, 0.28, 12, 24, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: isClay ? 0.78 : 0.42 })
+      new THREE.TorusGeometry(2.0, 0.28, 14, 28, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 })
     );
     deconArch.position.set(4.8, 0.1, 2.2);
     deconArch.castShadow = true;
@@ -650,7 +551,8 @@ function buildScenarioDisasterGroup(scenarioId, isClay = false) {
     sign.position.set(0, 3.3, 0.6);
     g.add(sign);
   } else if (scenarioId === 'scenario_pileup') {
-    const pillarL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.8, 10), darkMetal);
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
+    const pillarL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.8, 12), darkMetal);
     pillarL.position.set(-8.2, 2.9, -1.0);
     const pillarR = pillarL.clone();
     pillarR.position.x = 8.2;
@@ -663,23 +565,13 @@ function buildScenarioDisasterGroup(scenarioId, isClay = false) {
     fwySign.position.set(0, 5.2, -0.82);
     g.add(fwySign);
 
-    const car1 = new THREE.Mesh(
-      new THREE.BoxGeometry(isClay ? 3.2 : 3.6, isClay ? 1.55 : 1.35, 1.9),
-      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: isClay ? 0.78 : 0.38 })
-    );
-    car1.position.set(-2.4, 0.85, 0.6);
-    car1.rotation.y = 0.42;
-    car1.castShadow = true;
-    const car2 = new THREE.Mesh(
-      new THREE.BoxGeometry(isClay ? 3.1 : 3.4, isClay ? 1.5 : 1.3, 1.85),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: isClay ? 0.78 : 0.35 })
-    );
-    car2.position.set(1.2, 0.8, 0.9);
-    car2.rotation.y = -0.35;
-    car2.castShadow = true;
-    g.add(car1, car2);
+    const car1 = cloneModel(kit.train_coach);
+    car1.scale.set(0.75, 0.65, 0.42);
+    car1.position.set(-1.6, 0.12, 0.8);
+    car1.rotation.set(0.08, 1.2, 0.14);
+    g.add(car1);
   } else {
-    // Default / scenario_collapse (光復路商業大樓氣爆崩塌)
+    // Structural collapse slabs + concrete debris
     [
       [-3.2, 1.45, 0, 7.0, 0.52, 3.8, 0.3, 0.14, -0.24],
       [2.1, 2.1, -0.35, 6.4, 0.52, 3.5, -0.22, -0.18, 0.28]
@@ -693,7 +585,7 @@ function buildScenarioDisasterGroup(scenarioId, isClay = false) {
     });
     for (let r = 0; r < 12; r++) {
       const rock = new THREE.Mesh(
-        isClay ? new THREE.SphereGeometry(0.42 + (r % 3) * 0.16, 10, 8) : new THREE.DodecahedronGeometry(0.42 + (r % 3) * 0.22),
+        isClay ? new THREE.SphereGeometry(0.42 + (r % 3) * 0.16, 12, 10) : new THREE.DodecahedronGeometry(0.42 + (r % 3) * 0.22),
         concreteMat
       );
       rock.position.set(-5.2 + r * 0.92, 0.32, 1.35 + Math.sin(r) * 0.8);
@@ -702,35 +594,16 @@ function buildScenarioDisasterGroup(scenarioId, isClay = false) {
     }
   }
 
-  // Hsinchu Fire Engine (新竹消防 11 水箱車)
-  const fireTruck = new THREE.Group();
-  const ftBody = new THREE.Mesh(
-    new THREE.BoxGeometry(isClay ? 5.2 : 5.6, isClay ? 2.45 : 2.25, isClay ? 2.4 : 2.25),
-    new THREE.MeshStandardMaterial({ color: isClay ? 0xef4444 : 0xb91c1c, roughness: isClay ? 0.74 : 0.32 })
-  );
-  ftBody.position.y = 1.35;
-  ftBody.castShadow = true;
-  fireTruck.add(ftBody);
-  const ftStripe = new THREE.Mesh(
-    new THREE.BoxGeometry(isClay ? 5.28 : 5.66, 0.3, isClay ? 2.46 : 2.3),
-    new THREE.MeshBasicMaterial({ color: 0xfef08a })
-  );
-  ftStripe.position.y = 0.95;
-  fireTruck.add(ftStripe);
-  const ftLight = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.24, 0.36),
-    new THREE.MeshBasicMaterial({ color: 0xff2222 })
-  );
-  ftLight.position.set(-1.6, 2.6, 0);
-  fireTruck.add(ftLight);
-  fireTruck.position.set(10.6, 0, 1.1);
-  fireTruck.rotation.y = -0.32;
+  // Blender Sculpted Taiwan Fire Engine (新竹消防 11 水箱車)
+  const fireTruck = cloneModel(kit.fire_truck);
+  fireTruck.position.set(9.8, 0, 1.2);
+  fireTruck.rotation.y = -1.22;
   g.add(fireTruck);
 
   // Orange traffic cones cordoning Hot Zone
   const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: isClay ? 0.76 : 0.5 });
   for (let c = -4; c <= 4; c++) {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.64, 10), coneMat);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.64, 12), coneMat);
     cone.position.set(c * 2.2, 0.32, 3.3);
     cone.castShadow = true;
     g.add(cone);
@@ -739,325 +612,38 @@ function buildScenarioDisasterGroup(scenarioId, isClay = false) {
   return g;
 }
 
-/**
- * Hsinchu Urban Shophouse Arcades (`騎樓`) + Vertical Signs + AC Units + Street Trees + ICP Van
- */
-function buildHsinchuUrbanBackdrop(scene, isClay = false) {
-  const bldgPalette = isClay
-    ? [0xf5ebe0, 0xede0d4, 0xe8d8c8, 0xf2e4d5]
-    : [0x949ba5, 0x868e98, 0x9fa3a9, 0x8c929c];
-  const warmShopMat = new THREE.MeshBasicMaterial({ color: isClay ? 0xfef3c7 : 0xfde68a });
-
-  const buildings = [
-    { x: -16.2, z: -17.8, w: 9.2, h: isClay ? 9.5 : 12.5, sign: ['竹科生活館', '醫療器材・藥局', '#0e7490', '#ffffff', '#67e8f9'], vSign: ['竹科藥局', '#0e7490'], awning: 0x16a34a },
-    { x: -5.6, z: -18.0, w: 9.0, h: isClay ? 10.5 : 14.2, sign: ['新竹城隍米粉', '貢丸湯・小吃', '#b91c1c', '#ffffff', '#fde047'], vSign: ['城隍米粉', '#b91c1c'], awning: 0xea580c },
-    { x: 5.2, z: -18.0, w: 9.2, h: isClay ? 10.0 : 13.4, sign: ['光復眼鏡中心', '專業驗光配鏡', '#1d4ed8', '#ffffff', '#93c5fd'], vSign: ['光復眼鏡', '#1d4ed8'], awning: 0x0284c7 },
-    { x: 16.0, z: -17.8, w: 9.2, h: isClay ? 9.2 : 12.0, sign: ['東門聯合診所', '家庭醫學・急診', '#047857', '#ffffff', '#a7f3d0'], vSign: ['東門診所', '#047857'], awning: 0x15803d }
-  ];
-
-  buildings.forEach((b, idx) => {
-    const grp = new THREE.Group();
-    grp.position.set(b.x, 0, b.z);
-    const bldgMat = new THREE.MeshStandardMaterial({
-      color: bldgPalette[idx % bldgPalette.length],
-      roughness: isClay ? 0.88 : 0.85
-    });
-
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h - 3.2, 6.2), bldgMat);
-    upper.position.y = 3.2 + (b.h - 3.2) / 2;
-    upper.castShadow = true;
-    upper.receiveShadow = true;
-    grp.add(upper);
-
-    // Subtle dark window rows on facade
-    const winMat = new THREE.MeshStandardMaterial({ color: isClay ? 0x475569 : 0x334155, roughness: 0.45 });
-    for (let row = 0; row < 2; row++) {
-      for (let col = -1; col <= 1; col++) {
-        const wMesh = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.3, 0.12), winMat);
-        wMesh.position.set(col * 2.5, 5.4 + row * 2.6, 3.12);
-        grp.add(wMesh);
-      }
-    }
-
-    // Recessed Arcade (`騎樓`) + Pillars
-    const shopBack = new THREE.Mesh(new THREE.BoxGeometry(b.w - 1.2, 2.9, 4.0), warmShopMat);
-    shopBack.position.set(0, 1.45, -0.7);
-    grp.add(shopBack);
-
-    [-b.w / 2 + 0.45, b.w / 2 - 0.45].forEach((px) => {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.75, 3.2, 0.75), bldgMat);
-      pillar.position.set(px, 1.6, 2.5);
-      pillar.castShadow = true;
-      grp.add(pillar);
-    });
-
-    // Cute awning in Clay mode
-    if (isClay) {
-      const awning = new THREE.Mesh(
-        new THREE.BoxGeometry(b.w - 0.6, 0.32, 1.25),
-        new THREE.MeshStandardMaterial({ color: b.awning, roughness: 0.8 })
-      );
-      awning.position.set(0, 2.95, 3.25);
-      awning.rotation.x = 0.25;
-      awning.castShadow = true;
-      grp.add(awning);
-    }
-
-    // AC outdoor units (Taiwanese street signature!)
-    const acMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
-    [-2.4, 2.1].forEach((ax) => {
-      const ac = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.62, 0.45), acMat);
-      ac.position.set(ax, 5.2, 3.28);
-      ac.castShadow = true;
-      grp.add(ac);
-    });
-
-    // Horizontal storefront signboard
-    const sTex = makeSignboardTexture(...b.sign);
-    const signBox = new THREE.Mesh(
-      new THREE.BoxGeometry(b.w - 0.8, 1.35, 0.4),
-      new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.55 })
-    );
-    signBox.position.set(0, 3.65, 3.25);
-    grp.add(signBox);
-
-    // Protruding vertical Taiwanese signboard
-    const vTex = makeVerticalSignTexture(b.vSign[0], b.vSign[1]);
-    const vSign = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 3.8, 0.92),
-      new THREE.MeshStandardMaterial({ map: vTex, roughness: 0.55 })
-    );
-    vSign.position.set(b.w / 2 - 0.35, 6.2, 3.65);
-    vSign.castShadow = true;
-    grp.add(vSign);
-
-    scene.add(grp);
-  });
-
-  // Street Trees (Realistic organic clusters vs Puffy clay spheres!)
-  const trunkMat = new THREE.MeshStandardMaterial({ color: isClay ? 0x854d0e : 0x5c3a21, roughness: 0.9 });
-  const leafMat = new THREE.MeshStandardMaterial({
-    color: isClay ? 0x4ade80 : 0x2f6b3c,
-    roughness: isClay ? 0.82 : 0.85
-  });
-  [
-    [-13.8, -13.0],
-    [-0.2, -13.2],
-    [13.8, -13.0],
-    [-15.2, 7.2],
-    [15.2, 7.2]
-  ].forEach(([tx, tz]) => {
-    const tGrp = new THREE.Group();
-    tGrp.position.set(tx, 0, tz);
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(isClay ? 0.32 : 0.22, isClay ? 0.4 : 0.32, 2.5, 10),
-      trunkMat
-    );
-    trunk.position.y = 1.25;
-    trunk.castShadow = true;
-    tGrp.add(trunk);
-
-    const spheres = isClay
-      ? [
-          [0, 3.4, 0, 1.7],
-          [-0.95, 2.85, 0.55, 1.25],
-          [0.95, 2.95, -0.45, 1.3],
-          [0.15, 2.9, 0.85, 1.15]
-        ]
-      : [
-          [0, 3.3, 0, 1.75],
-          [-0.85, 2.85, 0.45, 1.25],
-          [0.85, 2.9, -0.35, 1.3]
-        ];
-    spheres.forEach(([lx, ly, lz, lr]) => {
-      const crown = new THREE.Mesh(
-        isClay ? new THREE.SphereGeometry(lr, 16, 14) : new THREE.DodecahedronGeometry(lr, 1),
-        leafMat
-      );
-      crown.position.set(lx, ly, lz);
-      crown.castShadow = true;
-      crown.receiveShadow = true;
-      tGrp.add(crown);
-    });
-    scene.add(tGrp);
-  });
-
-  // Mobile ICP Command Van
-  const icpVan = new THREE.Group();
-  icpVan.position.set(-13.8, 0, -2.5);
-  icpVan.rotation.y = 0.18;
-  const vanBody = new THREE.Mesh(
-    new THREE.BoxGeometry(2.4, 2.1, 4.8),
-    new THREE.MeshStandardMaterial({ color: isClay ? 0xef4444 : 0x991b1b, roughness: isClay ? 0.75 : 0.35 })
-  );
-  vanBody.position.y = 1.25;
-  vanBody.castShadow = true;
-  icpVan.add(vanBody);
-  const icpSign = makeSignboardTexture('前進指揮所 ICP', '新竹市消防局', '#0f172a', '#38bdf8', '#38bdf8');
-  const icpBoard = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.82, 0.14), new THREE.MeshBasicMaterial({ map: icpSign }));
-  icpBoard.position.set(0, 2.75, 0.3);
-  icpVan.add(icpBoard);
-  scene.add(icpVan);
-
-  // Add Taiwanese roadside scooters
-  scene.add(createScooterRow(isClay));
-}
-
-/**
- * Style-Aware Taiwan 119 Ambulance with Battenburg Checkerboard, Mirrored "119" Hood,
- * Animated Rear Double Doors & Stretcher Gurney!
- */
-function createDetailedTaiwanAmbulance(vehicle, isClay = false) {
+function buildBlenderAmbulance(vehicle, kit) {
   const group = new THREE.Group();
+  const model = cloneModel(kit.ambulance);
 
-  // Side Battenburg livery canvas
-  const sideCanvas = document.createElement('canvas');
-  sideCanvas.width = 256;
-  sideCanvas.height = 128;
-  const sctx = sideCanvas.getContext('2d');
-  sctx.fillStyle = isClay ? '#fffdf9' : '#f8fafc';
-  sctx.fillRect(0, 0, 256, 128);
-  // Tinted side window + 119 decal
-  sctx.fillStyle = '#1e293b';
-  sctx.fillRect(24, 16, 118, 42);
-  sctx.fillStyle = '#38bdf8';
-  sctx.font = '900 28px sans-serif';
-  sctx.fillText('119', 56, 46);
-  // Red + lime-yellow Battenburg checker stripe
-  const c1 = vehicle.isMutualAid ? '#d97706' : '#dc2626';
-  const c2 = '#bef264';
-  for (let b = 0; b < 8; b++) {
-    sctx.fillStyle = b % 2 === 0 ? c1 : c2;
-    sctx.fillRect(b * 32, 72, 32, 18);
-    sctx.fillStyle = b % 2 === 1 ? c1 : c2;
-    sctx.fillRect(b * 32, 90, 32, 18);
-  }
-  const sideTex = new THREE.CanvasTexture(sideCanvas);
-  sideTex.colorSpace = THREE.SRGBColorSpace;
+  let doorL = null;
+  let doorR = null;
+  let gurney = null;
+  let sirenRedMat = null;
+  let sirenBlueMat = null;
 
-  // Front hood mirrored "119" texture
-  const hoodCanvas = document.createElement('canvas');
-  hoodCanvas.width = 256;
-  hoodCanvas.height = 128;
-  const hctx = hoodCanvas.getContext('2d');
-  hctx.fillStyle = isClay ? '#fffdf9' : '#f8fafc';
-  hctx.fillRect(0, 0, 256, 128);
-  hctx.save();
-  hctx.translate(128, 86);
-  hctx.scale(-1, 1);
-  hctx.fillStyle = '#dc2626';
-  hctx.font = '900 72px sans-serif';
-  hctx.textAlign = 'center';
-  hctx.fillText('119', 0, 0);
-  hctx.restore();
-  const hoodTex = new THREE.CanvasTexture(hoodCanvas);
-  hoodTex.colorSpace = THREE.SRGBColorSpace;
-
-  const bodyWhite = new THREE.MeshStandardMaterial({
-    color: isClay ? 0xfffdf9 : 0xf8fafc,
-    roughness: isClay ? 0.72 : 0.28,
-    metalness: isClay ? 0.02 : 0.1
-  });
-  const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: isClay ? 0.74 : 0.3 });
-  const hoodMat = new THREE.MeshStandardMaterial({ map: hoodTex, roughness: isClay ? 0.74 : 0.3 });
-  const interiorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 });
-  const glassDark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: isClay ? 0.35 : 0.14, metalness: isClay ? 0.1 : 0.6 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
-
-  // Slightly chunkier proportions for Clay toy style!
-  const wScale = isClay ? 1.1 : 1.0;
-  const hScale = isClay ? 1.12 : 1.0;
-
-  const box = new THREE.Mesh(new THREE.BoxGeometry(2.15 * wScale, 1.65 * hScale, 3.2), [
-    sideMat,
-    sideMat,
-    bodyWhite,
-    bodyWhite,
-    bodyWhite,
-    interiorMat
-  ]);
-  box.position.set(0, 1.15 * hScale, -0.3);
-  box.castShadow = true;
-  box.receiveShadow = true;
-  group.add(box);
-
-  // Rear Double Doors (swing open toward the triage mats!)
-  const halfW = (2.15 * wScale) / 2 - 0.04;
-  const doorL = new THREE.Group();
-  doorL.position.set(-halfW, 1.15 * hScale, -1.9);
-  const doorLMesh = new THREE.Mesh(new THREE.BoxGeometry(halfW, 1.52 * hScale, 0.09), bodyWhite);
-  doorLMesh.position.set(halfW / 2, 0, 0);
-  doorL.add(doorLMesh);
-  group.add(doorL);
-
-  const doorR = new THREE.Group();
-  doorR.position.set(halfW, 1.15 * hScale, -1.9);
-  const doorRMesh = new THREE.Mesh(new THREE.BoxGeometry(halfW, 1.52 * hScale, 0.09), bodyWhite);
-  doorRMesh.position.set(-halfW / 2, 0, 0);
-  doorR.add(doorRMesh);
-  group.add(doorR);
-
-  // Yellow Stretcher Gurney at rear tailgate
-  const gurney = new THREE.Group();
-  const mattress = new THREE.Mesh(
-    new THREE.BoxGeometry(0.68, 0.16, 1.58),
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: isClay ? 0.78 : 0.5 })
-  );
-  mattress.position.y = 0.65;
-  const frame = new THREE.Mesh(
-    new THREE.BoxGeometry(0.56, 0.48, 1.35),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: isClay ? 0.15 : 0.7 })
-  );
-  frame.position.y = 0.32;
-  gurney.add(mattress, frame);
-  gurney.position.set(0, 0, -2.75);
-  group.add(gurney);
-
-  // Cab + Mirrored 119 Hood
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(2.04 * wScale, 1.32 * hScale, 1.35), [
-    bodyWhite,
-    bodyWhite,
-    bodyWhite,
-    bodyWhite,
-    hoodMat,
-    bodyWhite
-  ]);
-  cab.position.set(0, 0.98 * hScale, 1.85);
-  cab.castShadow = true;
-  group.add(cab);
-
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.86 * wScale, 0.6 * hScale, 0.12), glassDark);
-  windshield.position.set(0, 1.32 * hScale, 2.5);
-  windshield.rotation.x = -0.22;
-  group.add(windshield);
-
-  // Wheels
-  const wheelGeo = new THREE.CylinderGeometry(isClay ? 0.44 : 0.38, isClay ? 0.44 : 0.38, 0.32, 16);
-  wheelGeo.rotateZ(Math.PI / 2);
-  [
-    [-1.04 * wScale, 0.4, 1.65],
-    [1.04 * wScale, 0.4, 1.65],
-    [-1.04 * wScale, 0.4, -1.2],
-    [1.04 * wScale, 0.4, -1.2]
-  ].forEach(([wx, wy, wz]) => {
-    const w = new THREE.Mesh(wheelGeo, tireMat);
-    w.position.set(wx, wy, wz);
-    w.castShadow = true;
-    group.add(w);
+  model.traverse((child) => {
+    if (child.name === 'Door_L') doorL = child;
+    if (child.name === 'Door_R') doorR = child;
+    if (child.name === 'Gurney') gurney = child;
+    if (child.isMesh && child.name === 'Siren_Red') {
+      child.material = child.material.clone();
+      sirenRedMat = child.material;
+    }
+    if (child.isMesh && child.name === 'Siren_Blue') {
+      child.material = child.material.clone();
+      sirenBlueMat = child.material;
+    }
+    // Distinguish Mutual Aid (竹縣/苗栗) vehicles with subtle amber accent on red stripes
+    if (vehicle.isMutualAid && child.isMesh && child.material?.name?.includes('_Red')) {
+      child.material = child.material.clone();
+      child.material.color.setHex(0xd97706);
+    }
   });
 
-  // Roof Strobe Lightbar (chunkier & brighter in Clay style)
-  const ledRedMat = new THREE.MeshBasicMaterial({ color: 0xff1e1e });
-  const ledBlueMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
-  const barW = isClay ? 0.85 : 0.72;
-  const barH = isClay ? 0.3 : 0.2;
-  const sirenR = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, 0.36), ledRedMat);
-  sirenR.position.set(-0.46, 2.08 * hScale, 1.05);
-  const sirenB = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, 0.36), ledBlueMat);
-  sirenB.position.set(0.46, 2.08 * hScale, 1.05);
-  group.add(sirenR, sirenB);
+  group.add(model);
 
-  // Clean Floating Callsign Plate
+  // Crisp Floating Callsign Plate (三民 91 / 竹北 91)
   const csCanvas = document.createElement('canvas');
   csCanvas.width = 256;
   csCanvas.height = 80;
@@ -1076,228 +662,73 @@ function createDetailedTaiwanAmbulance(vehicle, isClay = false) {
   const badgeTex = new THREE.CanvasTexture(csCanvas);
   badgeTex.colorSpace = THREE.SRGBColorSpace;
   const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, depthTest: false }));
-  badge.scale.set(2.45, 0.78, 1);
-  badge.position.set(0, 2.65 * hScale, 0.2);
+  badge.scale.set(2.35, 0.74, 1);
+  badge.position.set(0, 2.95, 0.1);
   group.add(badge);
 
   group.userData = {
     vehicleId: vehicle.id,
-    ledRedMat,
-    ledBlueMat,
     doorL,
     doorR,
-    gurney
+    gurney,
+    sirenRedMat,
+    sirenBlueMat
   };
 
   return group;
 }
 
-/**
- * Style-Aware 3D Human Character:
- * - Style 1 ('realistic'): Authentic 1:7 miniature responder / casualty proportions
- * - Style 3 ('clay'): Expressive 3.5-head-tall rounded toy clay figurine (easy to spot & tap on mobile!)
- */
-function createArticulatedHuman({ role = 'supine', shirtHex = 0x38bdf8, seed = 1, isClay = false }) {
-  const root = new THREE.Group();
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: isClay ? 0xfed7aa : 0xfdba74,
-    roughness: isClay ? 0.78 : 0.65
-  });
-
-  const isEmt = role === 'emt_kneel';
-  const isFire = role === 'firefighter';
-  const jacketHex = isEmt ? 0xea580c : isFire ? 0xeab308 : shirtHex;
-  const pantsHex = isEmt ? 0x1e293b : isFire ? 0xb45309 : 0x334155;
-
-  const torsoMat = new THREE.MeshStandardMaterial({ color: jacketHex, roughness: isClay ? 0.8 : 0.55 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: pantsHex, roughness: isClay ? 0.82 : 0.75 });
-
-  const figure = new THREE.Group();
-
-  // Head (+ cute oversized head in Clay style!)
-  const headRadius = isClay ? 0.36 : 0.22;
-  const headY = isClay ? 1.48 : 1.44;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(headRadius, 16, 14), skinMat);
-  head.position.set(0, headY, 0);
-  head.castShadow = true;
-  figure.add(head);
-
-  if (isClay) {
-    // Expressive little dark eyes
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
-    [-0.12, 0.12].forEach((ex) => {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), eyeMat);
-      eye.position.set(ex, headY + 0.02, headRadius * 0.88);
-      figure.add(eye);
-    });
-  }
-
-  if (isEmt || isFire) {
-    const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(headRadius + 0.04, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      new THREE.MeshStandardMaterial({
-        color: isEmt ? (isClay ? 0xf97316 : 0xf8fafc) : 0xfacc15,
-        roughness: isClay ? 0.68 : 0.28
-      })
-    );
-    helmet.position.set(0, headY + 0.04, 0);
-    helmet.castShadow = true;
-    figure.add(helmet);
-  }
-
-  // Torso
-  const torso = new THREE.Mesh(
-    isClay ? new THREE.CapsuleGeometry(0.28, 0.34, 6, 12) : new THREE.BoxGeometry(0.48, 0.6, 0.26),
-    torsoMat
-  );
-  torso.position.set(0, isClay ? 0.9 : 0.98, 0);
-  torso.castShadow = true;
-  figure.add(torso);
-
-  if (isEmt || isFire) {
-    const hiVis = new THREE.Mesh(
-      new THREE.BoxGeometry(isClay ? 0.58 : 0.5, 0.11, isClay ? 0.42 : 0.28),
-      new THREE.MeshBasicMaterial({ color: 0xd9f99d })
-    );
-    hiVis.position.set(0, isClay ? 0.9 : 0.96, 0);
-    figure.add(hiVis);
-  }
-
-  // Arms
-  const armGeo = isClay ? new THREE.CapsuleGeometry(0.11, 0.32, 4, 8) : new THREE.BoxGeometry(0.14, 0.5, 0.15);
-  const armL = new THREE.Mesh(armGeo, torsoMat);
-  const armR = new THREE.Mesh(armGeo, torsoMat);
-  armL.position.set(isClay ? -0.36 : -0.33, isClay ? 0.92 : 0.98, 0);
-  armR.position.set(isClay ? 0.36 : 0.33, isClay ? 0.92 : 0.98, 0);
-  armL.castShadow = true;
-  armR.castShadow = true;
-  figure.add(armL, armR);
-
-  // Legs
-  const legGeo = isClay ? new THREE.CapsuleGeometry(0.12, 0.3, 4, 8) : new THREE.BoxGeometry(0.19, 0.6, 0.21);
-  const legL = new THREE.Mesh(legGeo, pantsMat);
-  const legR = new THREE.Mesh(legGeo, pantsMat);
-  legL.position.set(isClay ? -0.15 : -0.13, isClay ? 0.32 : 0.34, 0);
-  legR.position.set(isClay ? 0.15 : 0.13, isClay ? 0.32 : 0.34, 0);
-  legL.castShadow = true;
-  legR.castShadow = true;
-  figure.add(legL, legR);
-
-  if (role === 'sitting') {
-    torso.position.set(0, 0.54, -0.08);
-    torso.rotation.x = 0.12;
-    head.position.set(0, isClay ? 1.12 : 0.98, -0.04);
-    legL.rotation.x = -Math.PI / 2.2;
-    legR.rotation.x = -Math.PI / 2.2;
-    legL.position.set(-0.15, 0.22, 0.24);
-    legR.position.set(0.15, 0.22, 0.24);
-    armL.position.set(-0.32, 0.55, 0.12);
-    armR.position.set(0.32, 0.55, 0.12);
-    // In clay style, green patient raises one hand slightly to wave!
-    armL.rotation.x = -0.65;
-    armR.rotation.x = isClay ? -2.2 : -0.65;
-  } else if (role === 'supine') {
-    figure.rotation.x = -Math.PI / 2;
-    figure.position.set(0, isClay ? 0.3 : 0.22, -0.68);
-    const splay = ((seed % 3) - 1) * 0.2;
-    legL.rotation.z = -0.12 + splay * 0.4;
-    legR.rotation.z = 0.16;
-    armL.rotation.z = -0.32;
-    armR.rotation.z = 0.26;
-    if (seed % 2 === 0) {
-      const bandage = new THREE.Mesh(
-        new THREE.BoxGeometry(isClay ? 0.74 : 0.23, isClay ? 0.14 : 0.34, isClay ? 0.74 : 0.24),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 })
-      );
-      if (isClay) {
-        bandage.position.set(0, headY + 0.14, 0);
-      } else {
-        bandage.position.copy(legR.position);
-      }
-      figure.add(bandage);
+function buildBlenderPatient(role, kit, shirtHex) {
+  const model = cloneModel(role === 'sitting' ? kit.human_sitting : kit.human_supine);
+  model.traverse((child) => {
+    if (child.isMesh && child.material?.name?.includes('PatientShirt')) {
+      child.material = child.material.clone();
+      child.material.color.setHex(shirtHex);
     }
-  } else if (isEmt) {
-    torso.position.set(0, 0.76, 0.1);
-    torso.rotation.x = 0.44;
-    head.position.set(0, isClay ? 1.24 : 1.16, 0.28);
-    armL.position.set(-0.28, 0.68, 0.34);
-    armR.position.set(0.28, 0.68, 0.34);
-    armL.rotation.x = -0.9;
-    armR.rotation.x = -0.9;
-    legL.scale.y = 0.65;
-    legR.scale.y = 0.65;
-    legL.position.y = 0.22;
-    legR.position.y = 0.22;
-  } else if (isFire) {
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 1.7, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: isClay ? 0.72 : 0.4 })
-    );
-    board.position.set(0.46, 0.92, 0.08);
-    board.rotation.z = -0.12;
-    board.castShadow = true;
-    figure.add(board);
-  }
-
-  root.add(figure);
-  return root;
+  });
+  return model;
 }
 
-/**
- * 2x2 Taiwanese Street Triage Grid (Frames cleanly on BOTH portrait mobile and desktop!)
- */
 const ZONE_STATIONS = {
   black: {
     x: -4.2,
     z: -2.2,
-    w: 6.2,
-    d: 5.2,
     archHex: 0x334155,
     bg: '#1c2026',
     border: '#cbd5e1',
     title: '黑區 死亡',
     sub: '不後送 MORGUE',
-    fg: '#f1f5f9',
-    isCritical: false
+    fg: '#f1f5f9'
   },
   green: {
     x: 4.2,
     z: -2.2,
-    w: 6.2,
-    d: 5.2,
     archHex: 0x16a34a,
     bg: '#15803d',
     border: '#bbf7d0',
     title: '綠區 輕傷',
     sub: '第三優先 MINOR',
-    fg: '#ffffff',
-    isCritical: false
+    fg: '#ffffff'
   },
   red: {
     x: -4.2,
     z: 4.0,
-    w: 6.2,
-    d: 5.2,
     archHex: 0xdc2626,
     bg: '#b91c1c',
     border: '#fecaca',
     title: '紅區 危急',
     sub: '第一優先 IMMEDIATE',
-    fg: '#ffffff',
-    isCritical: true
+    fg: '#ffffff'
   },
   yellow: {
     x: 4.2,
     z: 4.0,
-    w: 6.2,
-    d: 5.2,
     archHex: 0xeab308,
     bg: '#ca8a04',
     border: '#fef08a',
     title: '黃區 緊急',
     sub: '第二優先 DELAYED',
-    fg: '#111827',
-    isCritical: false
+    fg: '#111827'
   }
 };
 
@@ -1335,7 +766,7 @@ export default function Hsinchu3DStage({
   onVehicleSelect,
   onMapZoneClick,
   onMegaphoneClick,
-  rightControlsTop = 98
+  rightControlsTop = 104
 }) {
   const { style, isClay, copy } = useSkin();
   const mountRef = useRef(null);
@@ -1344,14 +775,17 @@ export default function Hsinchu3DStage({
   callbacksRef.current = { onPatientSelect, onVehicleSelect, onMapZoneClick };
 
   const [webglFailed, setWebglFailed] = useState(false);
-  // Default to warm golden daylight for both Scheme 1 & Scheme 3!
+  const [modelsReady, setModelsReady] = useState(false);
   const [weatherMode, setWeatherMode] = useState('day');
   const [activePreset, setActivePreset] = useState('OVERVIEW');
 
-  // 1. Initialize / Rebuild Three.js Diorama Engine whenever Art Style changes ('realistic' | 'clay')
+  // 1. Initialize Three.js Diorama Engine + Load Blender 5.2 GLB Style Kit
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+
+    let cancelled = false;
+    setModelsReady(false);
 
     let renderer;
     try {
@@ -1371,15 +805,20 @@ export default function Hsinchu3DStage({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isClay ? 1.14 : 1.08;
+    renderer.toneMappingExposure = isClay ? 1.06 : 1.04;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(isClay ? 0xf5ebe0 : 0xdbe4ee);
-    scene.fog = new THREE.FogExp2(isClay ? 0xf5ebe0 : 0xdbe4ee, isClay ? 0.0065 : 0.008);
+    scene.fog = new THREE.FogExp2(isClay ? 0xf5ebe0 : 0xdbe4ee, isClay ? 0.006 : 0.0075);
 
-    // Telephoto Diorama FOV (eliminates distortion and enhances miniature look)
+    // Studio PMREM IBL Environment so Blender PBR glass, chrome & clay shading look rich and tactile!
+    const pmremGen = new THREE.PMREMGenerator(renderer);
+    const envRT = pmremGen.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = isClay ? 0.55 : 0.72;
+
     const camera = new THREE.PerspectiveCamera(34, wInit / hInit, 0.5, 220);
     camera.position.set(...presetsInit.OVERVIEW.pos);
 
@@ -1389,19 +828,18 @@ export default function Hsinchu3DStage({
     controls.dampingFactor = 0.08;
     controls.minPolarAngle = 0.25;
     controls.maxPolarAngle = Math.PI / 2.25;
-    controls.minDistance = 14;
+    controls.minDistance = 13;
     controls.maxDistance = 68;
 
-    // Style-Tailored Lighting Rig
+    // Warm Golden Afternoon Lighting Rig
     const hemiLight = new THREE.HemisphereLight(
       isClay ? 0xfffbeb : 0xc8e4ff,
       isClay ? 0xd6a67e : 0x525d6e,
-      isClay ? 1.25 : 1.05
+      isClay ? 0.92 : 0.78
     );
     scene.add(hemiLight);
 
-    // Warm Golden Afternoon Key Light casting crisp long miniature shadows!
-    const dirLight = new THREE.DirectionalLight(isClay ? 0xfff4d6 : 0xffe4b8, isClay ? 2.1 : 2.25);
+    const dirLight = new THREE.DirectionalLight(isClay ? 0xfff2d2 : 0xffe4b8, isClay ? 2.15 : 2.35);
     dirLight.position.set(22, 28, 14);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
@@ -1412,8 +850,8 @@ export default function Hsinchu3DStage({
     dirLight.shadow.bias = -0.0004;
     scene.add(dirLight);
 
-    const fireLight = new THREE.PointLight(0xff5500, 3.2, 18);
-    fireLight.position.set(-2.5, 2.8, -11.0);
+    const fireLight = new THREE.PointLight(0xff5500, 3.0, 18);
+    fireLight.position.set(-2.0, 2.8, -11.0);
     scene.add(fireLight);
 
     // Taiwanese Intersection Boulevard Ground
@@ -1422,7 +860,7 @@ export default function Hsinchu3DStage({
       new THREE.PlaneGeometry(46, 44),
       new THREE.MeshStandardMaterial({
         map: roadTex,
-        roughness: isClay ? 0.85 : 0.72,
+        roughness: isClay ? 0.86 : 0.72,
         metalness: isClay ? 0.02 : 0.08
       })
     );
@@ -1432,69 +870,32 @@ export default function Hsinchu3DStage({
 
     const outerSurround = new THREE.Mesh(
       new THREE.PlaneGeometry(160, 160),
-      new THREE.MeshStandardMaterial({
-        color: isClay ? 0xded2c3 : 0x454d59,
-        roughness: 0.94
-      })
+      new THREE.MeshStandardMaterial({ color: isClay ? 0xded2c3 : 0x454d59, roughness: 0.94 })
     );
     outerSurround.rotation.x = -Math.PI / 2;
     outerSurround.position.y = -0.02;
     scene.add(outerSurround);
 
-    // Hsinchu Urban Shophouses, Street Trees, Scooters & ICP Van
-    buildHsinchuUrbanBackdrop(scene, isClay);
-
-    // White Pop-Up Triage Station Tent ("檢傷站")
-    scene.add(createPopUpTriageTent(isClay));
-
-    // 2x2 Triage Tarps / Clay Cushions
-    Object.values(ZONE_STATIONS).forEach((cfg) => {
-      const dTex = makeTriageTarpTexture(cfg.bg, cfg.border, cfg.title, cfg.sub, cfg.fg, isClay);
-      const pad = createTriageZonePad({
-        x: cfg.x,
-        z: cfg.z,
-        w: cfg.w,
-        d: cfg.d,
-        archColorHex: cfg.archHex,
-        deckTex: dTex,
-        isCritical: cfg.isCritical,
-        isClay
-      });
-      scene.add(pad);
-    });
-
-    // Standing Bunker-Gear Firefighters with Yellow Spineboards at Hot-Zone Perimeter
-    [
-      [-9.2, -5.8, 0.3],
-      [-7.8, -6.1, 0.2]
-    ].forEach(([fx, fz, fy]) => {
-      const ff = createArticulatedHuman({ role: 'firefighter', isClay });
-      ff.position.set(fx, 0.06, fz);
-      ff.rotation.y = fy;
-      scene.add(ff);
-    });
-
-    // Scenario-Specific Disaster Container
     const disasterHolder = new THREE.Group();
     scene.add(disasterHolder);
 
-    // Rising Smoke Puffs (Weathered dark grey in Realistic vs Puffy white cotton clouds in Clay!)
+    // Rising Smoke Puffs
     const smokePuffs = [];
-    const smokeGeo = isClay ? new THREE.SphereGeometry(0.95, 14, 12) : new THREE.DodecahedronGeometry(0.9, 1);
+    const smokeGeo = isClay ? new THREE.SphereGeometry(0.95, 16, 14) : new THREE.DodecahedronGeometry(0.9, 1);
     for (let i = 0; i < 10; i++) {
       const smMat = new THREE.MeshStandardMaterial({
         color: isClay ? 0xf8fafc : 0x64748b,
         transparent: true,
-        opacity: isClay ? 0.72 : 0.42,
+        opacity: isClay ? 0.74 : 0.42,
         roughness: 1
       });
       const puff = new THREE.Mesh(smokeGeo, smMat);
-      puff.position.set(-2.5 + (Math.random() - 0.5) * 4.0, 1 + i * 0.9, -11.2 + (Math.random() - 0.5) * 2.2);
+      puff.position.set(-2.0 + (Math.random() - 0.5) * 4.0, 1 + i * 0.9, -11.2 + (Math.random() - 0.5) * 2.2);
       scene.add(puff);
       smokePuffs.push({ mesh: puff, phase: i * 0.72, baseOpacity: isClay ? 0.78 : 0.44 });
     }
 
-    // 3D Diagonal Rainfall System
+    // Diagonal Rainfall
     const rainCount = 300;
     const rainPos = new Float32Array(rainCount * 6);
     for (let i = 0; i < rainCount; i++) {
@@ -1517,18 +918,7 @@ export default function Hsinchu3DStage({
     rainLines.visible = false;
     scene.add(rainLines);
 
-    // Dynamic Entity Pools
-    const patientNodes = new Map();
-    const vehicleNodes = new Map();
-    const emtPool = [];
-    for (let e = 0; e < 14; e++) {
-      const emtMesh = createArticulatedHuman({ role: 'emt_kneel', isClay });
-      emtMesh.visible = false;
-      scene.add(emtMesh);
-      emtPool.push(emtMesh);
-    }
-
-    // Glowing Ground Selection Halo
+    // Selection Halo Texture
     const haloCanvas = document.createElement('canvas');
     haloCanvas.width = 128;
     haloCanvas.height = 128;
@@ -1543,6 +933,9 @@ export default function Hsinchu3DStage({
     const haloGeo = new THREE.PlaneGeometry(2.35, 2.35);
     haloGeo.rotateX(-Math.PI / 2);
 
+    const patientNodes = new Map();
+    const vehicleNodes = new Map();
+    const emtPool = [];
     const cameraGlide = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() };
 
     const raycaster = new THREE.Raycaster();
@@ -1663,9 +1056,10 @@ export default function Hsinchu3DStage({
 
       emtPool.forEach((emt, idx) => {
         if (!emt.visible) return;
-        emt.position.y = 0.16 + Math.abs(Math.sin(t * 4.5 + idx)) * 0.07;
+        emt.position.y = 0.04 + Math.abs(Math.sin(t * 4.5 + idx)) * 0.06;
       });
 
+      // Animate Blender 119 Ambulances: driving, swinging hinged Door_L/Door_R outward, Gurney & strobes!
       vehicleNodes.forEach((vNode, idx) => {
         const g = vNode.group;
         g.position.x += (vNode.targetX - g.position.x) * 0.085;
@@ -1673,15 +1067,25 @@ export default function Hsinchu3DStage({
         g.rotation.y += (vNode.targetRotY - g.rotation.y) * 0.1;
 
         const isParkedStill = !vNode.isMoving && Math.abs(g.position.x - vNode.targetX) < 0.4;
-        const targetDoorAngle = isParkedStill ? 1.35 : 0;
-        g.userData.doorL.rotation.y += (-targetDoorAngle - g.userData.doorL.rotation.y) * 0.15;
-        g.userData.doorR.rotation.y += (targetDoorAngle - g.userData.doorR.rotation.y) * 0.15;
-        g.userData.gurney.visible = isParkedStill;
+        const targetAngle = isParkedStill ? 1.45 : 0;
+        if (g.userData.doorL) {
+          g.userData.doorL.rotation.y += (targetAngle - g.userData.doorL.rotation.y) * 0.15;
+        }
+        if (g.userData.doorR) {
+          g.userData.doorR.rotation.y += (-targetAngle - g.userData.doorR.rotation.y) * 0.15;
+        }
+        if (g.userData.gurney) {
+          g.userData.gurney.visible = isParkedStill;
+        }
 
         const flashSpeed = vNode.isMoving ? 9.5 : 4.5;
         const phase = Math.floor(t * flashSpeed + idx) % 2 === 0;
-        g.userData.ledRedMat.color.setHex(phase ? 0xff1e1e : 0x450a0a);
-        g.userData.ledBlueMat.color.setHex(!phase ? 0x3b82f6 : 0x172554);
+        if (g.userData.sirenRedMat) {
+          g.userData.sirenRedMat.emissiveIntensity = phase ? 3.2 : 0.25;
+        }
+        if (g.userData.sirenBlueMat) {
+          g.userData.sirenBlueMat.emissiveIntensity = !phase ? 3.2 : 0.25;
+        }
 
         g.visible = Math.abs(g.position.x) < 34;
       });
@@ -1706,15 +1110,43 @@ export default function Hsinchu3DStage({
       emtPool,
       haloGeo,
       haloTex,
+      kit: null,
       isClay
     };
 
+    // Stream Blender 5.2 GLB kit (~780KB total) and populate scene!
+    loadStyleKit(style).then((kit) => {
+      if (cancelled || !engineRef.current) return;
+      engineRef.current.kit = kit;
+
+      // Populate Blender shophouses, trees, scooters, ICP van, triage tent & firefighters
+      buildBlenderUrbanBackdrop(scene, kit, isClay);
+
+      // Populate 4 Blender wrinkled/clay triage tarps
+      Object.values(ZONE_STATIONS).forEach((cfg) => {
+        scene.add(buildBlenderTriagePad(kit, cfg, isClay));
+      });
+
+      // Populate Kneeling EMT Blender Pool
+      for (let e = 0; e < 14; e++) {
+        const emtMesh = cloneModel(kit.human_emt_kneel);
+        emtMesh.visible = false;
+        scene.add(emtMesh);
+        emtPool.push(emtMesh);
+      }
+
+      setModelsReady(true);
+    });
+
     return () => {
+      cancelled = true;
       cancelAnimationFrame(animId);
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       controls.dispose();
+      envRT.dispose();
+      pmremGen.dispose();
       renderer.dispose();
       engineRef.current = null;
     };
@@ -1728,43 +1160,46 @@ export default function Hsinchu3DStage({
     if (weatherMode === 'rain_night') {
       eng.scene.background.setHex(0x111a2a);
       eng.scene.fog.color.setHex(0x111a2a);
-      eng.hemiLight.intensity = 0.78;
+      eng.scene.environmentIntensity = 0.28;
+      eng.hemiLight.intensity = 0.55;
       eng.dirLight.color.setHex(0x93c5fd);
-      eng.dirLight.intensity = 1.25;
+      eng.dirLight.intensity = 1.2;
       eng.rainLines.visible = true;
-      eng.groundPlane.material.roughness = isClay ? 0.55 : 0.28;
+      eng.groundPlane.material.roughness = isClay ? 0.52 : 0.25;
     } else if (weatherMode === 'dusk') {
       eng.scene.background.setHex(isClay ? 0x4c352a : 0x2c3648);
       eng.scene.fog.color.setHex(isClay ? 0x4c352a : 0x2c3648);
-      eng.hemiLight.intensity = 1.0;
+      eng.scene.environmentIntensity = 0.45;
+      eng.hemiLight.intensity = 0.72;
       eng.dirLight.color.setHex(0xfdba74);
-      eng.dirLight.intensity = 1.85;
+      eng.dirLight.intensity = 1.9;
       eng.rainLines.visible = false;
-      eng.groundPlane.material.roughness = isClay ? 0.78 : 0.52;
+      eng.groundPlane.material.roughness = isClay ? 0.78 : 0.5;
     } else {
       eng.scene.background.setHex(isClay ? 0xf5ebe0 : 0xdbe4ee);
       eng.scene.fog.color.setHex(isClay ? 0xf5ebe0 : 0xdbe4ee);
-      eng.hemiLight.intensity = isClay ? 1.28 : 1.1;
-      eng.dirLight.color.setHex(isClay ? 0xfff4d6 : 0xffe4b8);
-      eng.dirLight.intensity = isClay ? 2.1 : 2.25;
+      eng.scene.environmentIntensity = isClay ? 0.55 : 0.72;
+      eng.hemiLight.intensity = isClay ? 0.92 : 0.78;
+      eng.dirLight.color.setHex(isClay ? 0xfff2d2 : 0xffe4b8);
+      eng.dirLight.intensity = isClay ? 2.15 : 2.35;
       eng.rainLines.visible = false;
-      eng.groundPlane.material.roughness = isClay ? 0.85 : 0.72;
+      eng.groundPlane.material.roughness = isClay ? 0.86 : 0.72;
     }
   }, [weatherMode, style, isClay]);
 
-  // 3. Sync Scenario Disaster, Articulated Patients, EMTs & Open-Door 119 Ambulances
+  // 3. Sync Scenario Disaster, Blender Patients, EMTs & Open-Door 119 Ambulances
   useEffect(() => {
     const eng = engineRef.current;
-    if (!eng || !gameStateData) return;
+    if (!eng || !eng.kit || !gameStateData || !modelsReady) return;
 
     const { patients = [], vehicles = [], manpower = {}, currentScenario = {} } = gameStateData;
-    const { patientNodes, vehicleNodes, emtPool, scene, disasterHolder, haloGeo, haloTex } = eng;
+    const { patientNodes, vehicleNodes, emtPool, scene, disasterHolder, haloGeo, haloTex, kit } = eng;
 
     const scenId = currentScenario.id || 'scenario_collapse';
     if (eng.loadedScenarioId !== scenId) {
       eng.loadedScenarioId = scenId;
       disasterHolder.clear();
-      disasterHolder.add(buildScenarioDisasterGroup(scenId, isClay));
+      disasterHolder.add(buildBlenderDisasterGroup(scenId, kit, isClay));
     }
 
     const zoneBuckets = { unknown: [], red: [], yellow: [], green: [], black: [] };
@@ -1789,12 +1224,8 @@ export default function Hsinchu3DStage({
           const shirtPalette = isClay
             ? [0x38bdf8, 0xf97316, 0xa855f7, 0x10b981, 0xec4899, 0x3b82f6]
             : [0x0d9488, 0x6366f1, 0x64748b, 0x9333ea, 0x0284c7, 0xbe185d];
-          const group = createArticulatedHuman({
-            role: desiredPose,
-            shirtHex: shirtPalette[p.id % shirtPalette.length],
-            seed: p.id,
-            isClay
-          });
+          const group = new THREE.Group();
+          group.add(buildBlenderPatient(desiredPose, kit, shirtPalette[p.id % shirtPalette.length]));
           group.userData = { patientId: p.id };
 
           const haloMesh = new THREE.Mesh(
@@ -1808,31 +1239,27 @@ export default function Hsinchu3DStage({
           // White cloth sheet for covered Black-zone patients
           const sheetGroup = new THREE.Group();
           const mainSheet = new THREE.Mesh(
-            new THREE.BoxGeometry(0.78, 0.24, 1.6),
+            new THREE.CapsuleGeometry(0.32, 1.05, 6, 12),
             new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 })
           );
-          const headBump = new THREE.Mesh(
-            new THREE.SphereGeometry(0.24, 12, 10),
-            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 })
-          );
-          headBump.position.set(0, 0.12, -0.5);
-          sheetGroup.add(mainSheet, headBump);
-          sheetGroup.position.y = 0.18;
+          mainSheet.rotation.x = Math.PI / 2;
+          mainSheet.scale.set(1.15, 1.0, 0.52);
+          mainSheet.position.y = 0.22;
+          sheetGroup.add(mainSheet);
           sheetGroup.visible = false;
           group.add(sheetGroup);
 
-          // Circular Marker Sprite
           const badgeCanvas = document.createElement('canvas');
           badgeCanvas.width = 160;
           badgeCanvas.height = 160;
           const badgeTex = new THREE.CanvasTexture(badgeCanvas);
           badgeTex.colorSpace = THREE.SRGBColorSpace;
           const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, depthTest: false }));
-          sprite.scale.set(isClay ? 1.95 : 1.75, isClay ? 1.95 : 1.75, 1);
-          sprite.position.set(0, desiredPose === 'sitting' ? 2.15 : 1.95, 0);
+          sprite.scale.set(isClay ? 1.9 : 1.75, isClay ? 1.9 : 1.75, 1);
+          sprite.position.set(0, desiredPose === 'sitting' ? 2.2 : 1.9, 0);
           group.add(sprite);
 
-          const prevPos = node ? node.group.position.clone() : new THREE.Vector3(-4.5 + (p.id % 4) * 2.8, 0.12, -6.5);
+          const prevPos = node ? node.group.position.clone() : new THREE.Vector3(-4.5 + (p.id % 4) * 2.8, 0.08, -6.5);
           group.position.copy(prevPos);
           scene.add(group);
 
@@ -1859,7 +1286,7 @@ export default function Hsinchu3DStage({
         if (zoneKey === 'unknown') {
           const col = slotIdx % 4;
           const row = Math.floor(slotIdx / 4);
-          node.targetPos.set(-4.8 + col * 3.1, 0.12, -6.8 - row * 1.7);
+          node.targetPos.set(-4.8 + col * 3.1, 0.06, -6.8 - row * 1.7);
         } else {
           const st = ZONE_STATIONS[zoneKey];
           const cols = zoneKey === 'green' ? 3 : 2;
@@ -1868,7 +1295,7 @@ export default function Hsinchu3DStage({
           const spacingX = zoneKey === 'green' ? 1.75 : 2.35;
           const tx = st.x - ((cols - 1) * spacingX) / 2 + col * spacingX;
           const tz = st.z - 0.95 + row * 1.65;
-          node.targetPos.set(tx, 0.16, tz);
+          node.targetPos.set(tx, 0.12, tz);
 
           if (p.hasMatCare && zoneKey !== 'black' && zoneKey !== 'green') {
             caredLocations.push({ x: tx + 0.72, z: tz + 0.25 });
@@ -1885,18 +1312,18 @@ export default function Hsinchu3DStage({
     emtPool.forEach((emtMesh, idx) => {
       if (idx < emtLimit && idx < caredLocations.length) {
         emtMesh.visible = true;
-        emtMesh.position.set(caredLocations[idx].x, 0.14, caredLocations[idx].z);
+        emtMesh.position.set(caredLocations[idx].x, 0.1, caredLocations[idx].z);
         emtMesh.rotation.y = -0.85;
       } else if (idx < Math.min(2, emtLimit)) {
         emtMesh.visible = true;
-        emtMesh.position.set(-9.4 + idx * 1.3, 0.14, 1.5);
+        emtMesh.position.set(-9.4 + idx * 1.3, 0.08, 1.5);
         emtMesh.rotation.y = 0.5;
       } else {
         emtMesh.visible = false;
       }
     });
 
-    // Line up Taiwan 119 Ambulances along the Foreground Yellow Cross-Hatch Grid!
+    // Line up Blender Taiwan 119 Ambulances along the Foreground Yellow Cross-Hatch Grid
     const totalCols = Math.min(5, Math.max(3, vehicles.length));
     vehicles.forEach((v, idx) => {
       let vNode = vehicleNodes.get(v.id);
@@ -1906,8 +1333,8 @@ export default function Hsinchu3DStage({
       const bayZ = 10.6;
 
       if (!vNode) {
-        const group = createDetailedTaiwanAmbulance(v, isClay);
-        group.position.set(v.arriving ? 28 : bayX, 0.04, v.arriving ? 12.6 : bayZ);
+        const group = buildBlenderAmbulance(v, kit);
+        group.position.set(v.arriving ? 28 : bayX, 0.02, v.arriving ? 12.6 : bayZ);
         group.rotation.y = v.arriving ? -Math.PI / 2 : -0.14;
         scene.add(group);
         vNode = { group, targetX: bayX, targetZ: bayZ, targetRotY: -0.14, isMoving: false };
@@ -1921,7 +1348,7 @@ export default function Hsinchu3DStage({
         vNode.isMoving = true;
       } else if (v.arriving) {
         if (vNode.group.position.x < -20) {
-          vNode.group.position.set(28, 0.04, 12.6);
+          vNode.group.position.set(28, 0.02, 12.6);
         }
         vNode.targetX = bayX;
         vNode.targetZ = bayZ;
@@ -1934,7 +1361,7 @@ export default function Hsinchu3DStage({
         vNode.isMoving = false;
       }
     });
-  }, [gameStateData, selectedPatientId, style, isClay]);
+  }, [gameStateData, selectedPatientId, style, isClay, modelsReady]);
 
   const flyToPreset = (key) => {
     const eng = engineRef.current;
@@ -1973,6 +1400,26 @@ export default function Hsinchu3DStage({
       }}
     >
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
+
+      {!modelsReady && !webglFailed && (
+        <div
+          className="ah-hud-glass"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            padding: '0.5rem 1rem',
+            borderRadius: '999px',
+            fontSize: '0.78rem',
+            fontWeight: 800,
+            zIndex: 35,
+            pointerEvents: 'none'
+          }}
+        >
+          ⏳ 載入 Blender 3D 場景模型中...
+        </div>
+      )}
 
       {webglFailed && (
         <div
@@ -2018,12 +1465,7 @@ export default function Hsinchu3DStage({
           onClick={() => flyToPreset('OVERVIEW')}
           className="ah-btn ah-hud-glass"
           title="回正標準沙盤視角"
-          style={{
-            pointerEvents: 'auto',
-            padding: '6px 10px',
-            borderRadius: '999px',
-            fontSize: '0.72rem'
-          }}
+          style={{ pointerEvents: 'auto', padding: '6px 10px', borderRadius: '999px', fontSize: '0.72rem' }}
         >
           <RotateCcw size={13} />
           <span>回正</span>
@@ -2034,12 +1476,7 @@ export default function Hsinchu3DStage({
           onClick={cycleCameraPreset}
           className="ah-btn ah-hud-glass"
           title="切換鏡頭視角（全景／地墊／熱區／車道）"
-          style={{
-            pointerEvents: 'auto',
-            padding: '6px 10px',
-            borderRadius: '999px',
-            fontSize: '0.72rem'
-          }}
+          style={{ pointerEvents: 'auto', padding: '6px 10px', borderRadius: '999px', fontSize: '0.72rem' }}
         >
           <Camera size={13} color="var(--accent)" />
           <span>{activePresetLabel}</span>
@@ -2050,12 +1487,7 @@ export default function Hsinchu3DStage({
           onClick={cycleWeather}
           className="ah-btn ah-hud-glass"
           title="切換光影氛圍（晴午／黃昏／雨夜）"
-          style={{
-            pointerEvents: 'auto',
-            padding: '6px 10px',
-            borderRadius: '999px',
-            fontSize: '0.72rem'
-          }}
+          style={{ pointerEvents: 'auto', padding: '6px 10px', borderRadius: '999px', fontSize: '0.72rem' }}
         >
           {weatherMode === 'rain_night' ? (
             <>
