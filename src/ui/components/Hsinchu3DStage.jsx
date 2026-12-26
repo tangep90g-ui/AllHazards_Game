@@ -34,9 +34,34 @@ const REALISTIC_MODEL_KEYS = [
   ...SHARED_ENV_KEYS,
   'road_barrier',
   'stretcher',
+  'traffic_cone',
+  'rubble_pile',
   'patient_rigged',
+  'patient_female',
+  'patient_elderly',
+  'patient_child',
   'emt_rigged'
 ];
+
+// Deterministic diverse Taiwan MCI demographics (男女老少)
+function getPatientDemographic(patientId) {
+  const h = (patientId * 37 + 13) % 100;
+  if (h < 32) return 'male';
+  if (h < 64) return 'female';
+  if (h < 86) return 'elderly';
+  return 'child';
+}
+
+const DEMOGRAPHIC_SHIRTS = {
+  male: [0x0f766e, 0x3b5998, 0x475569, 0x3f6212, 0x1e3a8a, 0x7f1d1d],
+  female: [0xf472b6, 0xa78bfa, 0x38bdf8, 0xfef3c7, 0x34d399, 0xe11d48],
+  elderly: [0xd6c7b2, 0x881337, 0x64748b, 0x4d7c0f, 0x334155, 0x78716c],
+  child: [0xfacc15, 0x0ea5e9, 0x22c55e, 0xf97316, 0xec4899, 0x6366f1]
+};
+
+// 5 Permanent Fixed Ambulance Parking Bays (Center-out allocation so parked units NEVER crab-slide!)
+const FIXED_BAY_X = [-6.9, -3.45, 0.0, 3.45, 6.9];
+const BAY_ALLOC_ORDER = [2, 1, 3, 0, 4];
 
 const styleKitCache = new Map();
 const gltfLoader = new GLTFLoader();
@@ -844,25 +869,41 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
     car1.rotation.set(0.08, 1.2, 0.14);
     g.add(car1);
   } else {
-    [
-      [-3.2, 1.45, 0, 7.0, 0.52, 3.8, 0.3, 0.14, -0.24],
-      [2.1, 2.1, -0.35, 6.4, 0.52, 3.5, -0.22, -0.18, 0.28]
-    ].forEach(([sx, sy, sz, sw, sh, sd, rx, ry, rz]) => {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), concreteMat);
-      slab.position.set(sx, sy, sz);
-      slab.rotation.set(rx, ry, rz);
-      slab.castShadow = true;
-      slab.receiveShadow = true;
-      g.add(slab);
-    });
-    for (let r = 0; r < 12; r++) {
-      const rock = new THREE.Mesh(
-        isClay ? new THREE.SphereGeometry(0.42 + (r % 3) * 0.16, 12, 10) : new THREE.DodecahedronGeometry(0.42 + (r % 3) * 0.22),
-        concreteMat
-      );
-      rock.position.set(-5.2 + r * 0.92, 0.32, 1.35 + Math.sin(r) * 0.8);
-      rock.castShadow = true;
-      g.add(rock);
+    // Earthquake / Building Collapse: Use real 3D-Scanned Concrete Debris Rubble Piles in Realistic mode!
+    if (!isClay && kit.rubble_pile) {
+      [
+        [-3.2, 0.0, 0.2, 1.15, 0.25],
+        [2.2, 0.0, -0.2, 1.05, -1.85],
+        [-0.4, 0.0, 0.9, 0.78, 2.4]
+      ].forEach(([rx, ry, rz, sc, yaw]) => {
+        const pile = cloneModel(kit.rubble_pile);
+        pile.position.set(rx, ry, rz);
+        pile.rotation.y = yaw;
+        pile.scale.setScalar(sc);
+        pile.add(createContactShadow(4.8 * sc, 4.8 * sc, 0.52));
+        g.add(pile);
+      });
+    } else {
+      [
+        [-3.2, 1.45, 0, 7.0, 0.52, 3.8, 0.3, 0.14, -0.24],
+        [2.1, 2.1, -0.35, 6.4, 0.52, 3.5, -0.22, -0.18, 0.28]
+      ].forEach(([sx, sy, sz, sw, sh, sd, rx, ry, rz]) => {
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), concreteMat);
+        slab.position.set(sx, sy, sz);
+        slab.rotation.set(rx, ry, rz);
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        g.add(slab);
+      });
+      for (let r = 0; r < 12; r++) {
+        const rock = new THREE.Mesh(
+          isClay ? new THREE.SphereGeometry(0.42 + (r % 3) * 0.16, 12, 10) : new THREE.DodecahedronGeometry(0.42 + (r % 3) * 0.22),
+          concreteMat
+        );
+        rock.position.set(-5.2 + r * 0.92, 0.32, 1.35 + Math.sin(r) * 0.8);
+        rock.castShadow = true;
+        g.add(rock);
+      }
     }
   }
 
@@ -899,18 +940,29 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
     });
   }
 
-  const coneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: isClay ? 0.76 : 0.48 });
-  const coneStripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
-  for (let c = -4; c <= 4; c++) {
-    const cg = new THREE.Group();
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.62, 12), coneMat);
-    cone.position.y = 0.31;
-    cone.castShadow = true;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 0.12, 12), coneStripeMat);
-    band.position.y = 0.36;
-    cg.add(cone, band);
-    cg.position.set(c * 2.2, 0, 3.6);
-    g.add(cg);
+  // Real Sketchfab Worn Reflective Traffic Cones in Realistic mode (Stylized cones in Clay mode)
+  if (!isClay && kit.traffic_cone) {
+    for (let c = -4; c <= 4; c++) {
+      const cone = cloneModel(kit.traffic_cone);
+      cone.position.set(c * 2.2, 0.01, 3.6);
+      cone.rotation.y = (c * 1.1) % Math.PI;
+      cone.add(createContactShadow(0.55, 0.55, 0.45));
+      g.add(cone);
+    }
+  } else {
+    const coneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: isClay ? 0.76 : 0.48 });
+    const coneStripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    for (let c = -4; c <= 4; c++) {
+      const cg = new THREE.Group();
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.62, 12), coneMat);
+      cone.position.y = 0.31;
+      cone.castShadow = true;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 0.12, 12), coneStripeMat);
+      band.position.y = 0.36;
+      cg.add(cone, band);
+      cg.position.set(c * 2.2, 0, 3.6);
+      g.add(cg);
+    }
   }
 
   return g;
@@ -1542,7 +1594,8 @@ export default function Hsinchu3DStage({
               node.stretcherMesh.visible = true;
               node.stretcherMesh.scale.y += (boardingFold - node.stretcherMesh.scale.y) * Math.min(1, dt * 9);
             }
-            const targetPatientY = 0.51 * (node.stretcherMesh ? node.stretcherMesh.scale.y : 1.0);
+            const baseSupineY = node.demographic === 'child' ? 0.55 : 0.51;
+            const targetPatientY = baseSupineY * (node.stretcherMesh ? node.stretcherMesh.scale.y : 1.0);
             node.actor.model.position.y += (targetPatientY - node.actor.model.position.y) * Math.min(1, dt * 10);
             if (node.sheetGroup) {
               node.sheetGroup.position.y = node.actor.model.position.y;
@@ -1642,117 +1695,155 @@ export default function Hsinchu3DStage({
         }
       });
 
-      // Realistic Multi-Stage Roadway Traffic & Collision-Free Ambulance Choreography!
-      // Lanes: Parking Bays at z = 10.4 | Arrival Lane at z = 14.4 | Departure Lane at z = 16.4
+      // Realistic Ackermann-Aligned Roadway Traffic & Collision-Free Ambulance Choreography!
+      // Fixed Bays at z = 10.4 | Arrival Lane at z = 14.8 (Westbound -X) | Departure Lane at z = 17.0 (Westbound -X)
+      // EVERY vehicle strictly drives forward/backward along its own nose heading — ZERO sideways crabbing!
       const allVNodes = Array.from(vehicleNodes.values());
 
-      const isLaneBlockedAhead = (selfNode, laneZ, dirX) => {
+      const isLaneBlockedAhead = (selfNode, laneZ, dirX, minGap = 6.8) => {
         const sx = selfNode.group.position.x;
         for (const other of allVNodes) {
           if (other === selfNode || !other.group.visible) continue;
           const oz = other.group.position.z;
           const ox = other.group.position.x;
-          if (Math.abs(oz - laneZ) < 2.1) {
+          if (Math.abs(oz - laneZ) < 2.2) {
             const ahead = (ox - sx) * dirX;
-            if (ahead > 0.2 && ahead < 6.8) return true;
+            if (ahead > 0.2 && ahead < minGap) return true;
           }
         }
         return false;
       };
 
-      const lerpAngle = (cur, target, alpha) => {
-        let d = target - cur;
-        while (d > Math.PI) d -= Math.PI * 2;
-        while (d < -Math.PI) d += Math.PI * 2;
-        return cur + d * Math.min(1, alpha);
+      const isBayAreaBlocked = (selfNode, targetX, zMin, zMax) => {
+        for (const other of allVNodes) {
+          if (other === selfNode || !other.group.visible) continue;
+          const ox = other.group.position.x;
+          const oz = other.group.position.z;
+          if (Math.abs(ox - targetX) < 2.5 && oz >= zMin && oz <= zMax) return true;
+        }
+        return false;
       };
 
       allVNodes.forEach((vNode, idx) => {
         const g = vNode.group;
         const BAY_Z = vNode.bayZ;
-        const ARRIVE_Z = 14.4;
-        const EXIT_Z = 16.4;
+        const ARRIVE_Z = 14.8;
+        const TURN_R = 2.6;
+        const PULL_END_Z = 14.4;
+        const EXIT_Z = PULL_END_Z + TURN_R; // 17.0
 
+        // 1. Handle DEPARTED trigger (only start closing doors if currently parked/boarding)
         if (vNode.mode === 'DEPARTED') {
-          // Stage 1: Close rear doors & stow gurney BEFORE moving!
           if (vNode.phase === 'PARKED' || vNode.phase === 'BOARDING') {
             vNode.phase = 'CLOSING';
-            vNode.phaseTimer = 0.55;
-          }
-          if (vNode.phase === 'CLOSING') {
-            vNode.phaseTimer -= dt;
-            if (vNode.phaseTimer <= 0) vNode.phase = 'PULL_OUT';
-          } else if (vNode.phase === 'PULL_OUT') {
-            // Pull straight forward (+Z) out of bay into clear exit lane, checking traffic!
-            const blocked = g.position.z > 13.6 && isLaneBlockedAhead(vNode, EXIT_Z, -1);
-            if (!blocked) {
-              g.position.z = Math.min(EXIT_Z, g.position.z + 4.8 * dt);
-              // Begin smooth right turn once clear of neighboring parked ambulances!
-              if (g.position.z > 13.8) {
-                g.rotation.y = lerpAngle(g.rotation.y, -Math.PI / 2, dt * 4.5);
-              }
-              if (g.position.z >= EXIT_Z - 0.08) {
-                vNode.phase = 'EXIT_LANE';
-              }
-            }
-          } else if (vNode.phase === 'EXIT_LANE') {
-            g.rotation.y = lerpAngle(g.rotation.y, -Math.PI / 2, dt * 6);
-            if (!isLaneBlockedAhead(vNode, EXIT_Z, -1)) {
-              g.position.x -= 9.5 * dt;
-            }
-            if (g.position.x < -34) {
-              vNode.phase = 'OFFSCREEN';
-            }
+            vNode.phaseTimer = 0.65;
           }
         } else if (vNode.mode === 'ARRIVING') {
-          if (vNode.phase === 'OFFSCREEN' || vNode.phase === 'EXIT_LANE') {
-            // Enter cleanly at road level from Eastbound incoming lane (NEVER fly in!)
+          if (vNode.phase === 'OFFSCREEN') {
+            // Enter cleanly at road level from Eastbound arrival lane (NEVER fly in!)
             g.position.set(32, 0.02, ARRIVE_Z);
             g.rotation.y = -Math.PI / 2;
             vNode.phase = 'ARRIVE_LANE';
+            vNode.turnTheta = 0;
           }
-          if (vNode.phase === 'ARRIVE_LANE') {
-            g.rotation.y = lerpAngle(g.rotation.y, -Math.PI / 2, dt * 6);
-            const dx = g.position.x - vNode.bayX;
-            if (dx > 0.35) {
-              if (!isLaneBlockedAhead(vNode, ARRIVE_Z, -1)) {
-                g.position.x = Math.max(vNode.bayX, g.position.x - 8.2 * dt);
-              }
-            } else {
-              vNode.phase = 'PARK_IN';
-            }
-          } else if (vNode.phase === 'PARK_IN') {
-            // Smoothly steer & reverse/pull cleanly into dedicated empty bay!
-            g.position.x += (vNode.bayX - g.position.x) * Math.min(1, dt * 5);
-            g.position.z = Math.max(BAY_Z, g.position.z - 4.4 * dt);
-            g.rotation.y = lerpAngle(g.rotation.y, 0, dt * 4.5);
-            if (g.position.z <= BAY_Z + 0.08 && Math.abs(g.rotation.y) < 0.08) {
-              g.position.set(vNode.bayX, 0.02, BAY_Z);
-              g.rotation.y = 0;
-              vNode.phase = 'PARKED';
+        }
+
+        // 2. Execute current physical phase to natural completion (NEVER interrupt a turn or reverse mid-maneuver!)
+        if (vNode.phase === 'CLOSING') {
+          g.position.set(vNode.bayX, 0.02, BAY_Z);
+          g.rotation.y = 0;
+          vNode.phaseTimer -= dt;
+          if (vNode.phaseTimer <= 0) {
+            vNode.phase = 'PULL_OUT';
+          }
+        } else if (vNode.phase === 'PULL_OUT') {
+          // Drive STRAIGHT FORWARD South (+Z, yaw = 0) out of bay to clear neighboring ambulances!
+          g.position.x = vNode.bayX;
+          g.rotation.y = 0;
+          const blockedFront = g.position.z > 13.0 && isLaneBlockedAhead(vNode, EXIT_Z, -1, 7.2);
+          if (!blockedFront) {
+            g.position.z = Math.min(PULL_END_Z, g.position.z + 4.2 * dt);
+            if (g.position.z >= PULL_END_Z - 0.02) {
+              vNode.turnTheta = 0;
+              vNode.phase = 'TURN_EXIT';
             }
           }
-        } else {
-          // PARKED or BOARDING: stay firmly grounded inside bay!
-          if (vNode.phase === 'ARRIVE_LANE' || vNode.phase === 'PARK_IN') {
-            g.position.x += (vNode.bayX - g.position.x) * Math.min(1, dt * 5);
-            g.position.z = Math.max(BAY_Z, g.position.z - 5.2 * dt);
-            g.rotation.y = lerpAngle(g.rotation.y, 0, dt * 5);
-            if (g.position.z <= BAY_Z + 0.1) {
-              g.position.set(vNode.bayX, 0.02, BAY_Z);
-              g.rotation.y = 0;
-              vNode.phase = vNode.mode;
+        } else if (vNode.phase === 'TURN_EXIT') {
+          // Smooth 90° Right-Turn circular arc around (bayX - R, PULL_END_Z), nose tangent strictly 0 -> -PI/2!
+          const blocked = vNode.turnTheta < 0.15 && isLaneBlockedAhead(vNode, EXIT_Z, -1, 7.0);
+          if (!blocked) {
+            vNode.turnTheta = Math.min(Math.PI / 2, (vNode.turnTheta || 0) + (4.8 / TURN_R) * dt);
+            const th = vNode.turnTheta;
+            g.position.x = vNode.bayX - TURN_R + TURN_R * Math.cos(th);
+            g.position.z = PULL_END_Z + TURN_R * Math.sin(th);
+            g.rotation.y = -th; // exact tangent heading!
+            if (th >= Math.PI / 2 - 0.001) {
+              g.position.set(vNode.bayX - TURN_R, 0.02, EXIT_Z);
+              g.rotation.y = -Math.PI / 2;
+              vNode.phase = 'EXIT_LANE';
             }
-          } else if (vNode.phase === 'OFFSCREEN') {
+          }
+        } else if (vNode.phase === 'EXIT_LANE') {
+          // Accelerate Westbound (-X) along departure lane z = 17.0 with safe following gap!
+          g.position.z = EXIT_Z;
+          g.rotation.y = -Math.PI / 2;
+          if (!isLaneBlockedAhead(vNode, EXIT_Z, -1, 7.2)) {
+            g.position.x -= 10.5 * dt;
+          }
+          if (g.position.x < -34) {
+            vNode.phase = 'OFFSCREEN';
+          }
+        } else if (vNode.phase === 'ARRIVE_LANE') {
+          // Drive straight West (-X) along arrival lane z = 14.8 until 1 turning radius BEFORE bayX!
+          g.position.z = ARRIVE_Z;
+          g.rotation.y = -Math.PI / 2;
+          const stopX = vNode.bayX + TURN_R;
+          if (g.position.x > stopX + 0.05) {
+            if (!isLaneBlockedAhead(vNode, ARRIVE_Z, -1, 6.8)) {
+              g.position.x = Math.max(stopX, g.position.x - 8.0 * dt);
+            }
+          } else {
+            // Only swing into bay once bay area is clear!
+            if (!isBayAreaBlocked(vNode, vNode.bayX, BAY_Z - 1.0, ARRIVE_Z + TURN_R + 1.0)) {
+              vNode.turnTheta = 0;
+              vNode.phase = 'SWING_IN';
+            }
+          }
+        } else if (vNode.phase === 'SWING_IN') {
+          // Smooth 90° Left-Turn arc around (bayX + R, ARRIVE_Z + R): nose swings West (-PI/2) -> South (0)
+          // aligning rear bumper DEAD-CENTER with empty bay at x = bayX!
+          vNode.turnTheta = Math.min(Math.PI / 2, (vNode.turnTheta || 0) + (4.2 / TURN_R) * dt);
+          const th = vNode.turnTheta;
+          g.position.x = vNode.bayX + TURN_R - TURN_R * Math.sin(th);
+          g.position.z = ARRIVE_Z + TURN_R - TURN_R * Math.cos(th);
+          g.rotation.y = -Math.PI / 2 + th; // exact tangent heading!
+          if (th >= Math.PI / 2 - 0.001) {
+            g.position.set(vNode.bayX, 0.02, ARRIVE_Z + TURN_R);
+            g.rotation.y = 0;
+            vNode.phase = 'REVERSE_IN';
+          }
+        } else if (vNode.phase === 'REVERSE_IN') {
+          // Straight careful reverse North (-Z, yaw strictly 0) directly into parking bay!
+          g.position.x = vNode.bayX;
+          g.rotation.y = 0;
+          g.position.z = Math.max(BAY_Z, g.position.z - 3.8 * dt);
+          if (g.position.z <= BAY_Z + 0.02) {
             g.position.set(vNode.bayX, 0.02, BAY_Z);
             g.rotation.y = 0;
-            vNode.phase = vNode.mode;
-          } else {
-            g.position.x += (vNode.bayX - g.position.x) * Math.min(1, dt * 4);
-            g.position.z += (BAY_Z - g.position.z) * Math.min(1, dt * 4);
-            g.rotation.y = lerpAngle(g.rotation.y, 0, dt * 5);
+            vNode.phase = vNode.mode === 'BOARDING' ? 'BOARDING' : 'PARKED';
+          }
+        } else if (vNode.phase === 'PARKED' || vNode.phase === 'BOARDING') {
+          // Firmly parked on its permanent bay spot — ZERO drift, ZERO crabbing!
+          g.position.set(vNode.bayX, 0.02, BAY_Z);
+          g.rotation.y = 0;
+          if (vNode.mode === 'BOARDING' || vNode.mode === 'PARKED') {
             vNode.phase = vNode.mode;
           }
+        } else if (vNode.phase === 'OFFSCREEN' && (vNode.mode === 'PARKED' || vNode.mode === 'BOARDING')) {
+          // Returning vehicle that just became ready: drive in properly instead of popping!
+          g.position.set(32, 0.02, ARRIVE_Z);
+          g.rotation.y = -Math.PI / 2;
+          vNode.phase = 'ARRIVE_LANE';
         }
 
         // Rear doors & gurney ONLY open when vehicle is completely PARKED or BOARDING!
@@ -1768,7 +1859,13 @@ export default function Hsinchu3DStage({
           g.userData.gurney.visible = doorsOpen;
         }
 
-        const isDriving = vNode.phase === 'PULL_OUT' || vNode.phase === 'EXIT_LANE' || vNode.phase === 'ARRIVE_LANE' || vNode.phase === 'PARK_IN';
+        const isDriving =
+          vNode.phase === 'PULL_OUT' ||
+          vNode.phase === 'TURN_EXIT' ||
+          vNode.phase === 'EXIT_LANE' ||
+          vNode.phase === 'ARRIVE_LANE' ||
+          vNode.phase === 'SWING_IN' ||
+          vNode.phase === 'REVERSE_IN';
         const flashSpeed = isDriving ? 9.5 : vNode.phase === 'BOARDING' ? 7.2 : 4.8;
         const strobePhase = Math.floor(t * flashSpeed + idx) % 2 === 0;
         // Authentic Taiwan Fire Ambulance Dual-Red Alternating LED Strobe Flash!
@@ -1938,22 +2035,29 @@ export default function Hsinchu3DStage({
       disasterHolder.add(buildBlenderDisasterGroup(scenId, kit, isClay, sceneStrobes));
     }
 
-    // 3A. Sync Ambulances FIRST so boarding patients know exact bay coordinates!
-    const totalCols = Math.min(5, Math.max(3, vehicles.length));
-    const spread = 3.45;
+    // 3A. Sync Ambulances with PERMANENT FIXED BAYS (Zero sideways sliding when reinforcements arrive!)
     const bayCoordsByVehId = new Map();
+    const usedBayIndices = new Set();
+    vehicleNodes.forEach((vn) => {
+      if (vn.phase !== 'OFFSCREEN' && vn.bayIdx !== undefined) {
+        usedBayIndices.add(vn.bayIdx);
+      }
+    });
 
     vehicles.forEach((v, idx) => {
       let vNode = vehicleNodes.get(v.id);
-      const col = idx % totalCols;
-      const bayX = -((totalCols - 1) * spread) / 2 + col * spread;
       const bayZ = 10.4;
-      bayCoordsByVehId.set(v.id, { x: bayX, z: bayZ });
 
       if (!vNode) {
+        // Claim first free permanent bay center-out ([2, 1, 3, 0, 4])!
+        let chosenBay = BAY_ALLOC_ORDER.find((bi) => !usedBayIndices.has(bi));
+        if (chosenBay === undefined) chosenBay = idx % FIXED_BAY_X.length;
+        usedBayIndices.add(chosenBay);
+        const bayX = FIXED_BAY_X[chosenBay];
+
         const group = buildBlenderAmbulance(v, kit, isClay);
         if (v.arriving) {
-          group.position.set(32, 0.02, 14.4);
+          group.position.set(32, 0.02, 14.8);
           group.rotation.y = -Math.PI / 2;
         } else {
           group.position.set(bayX, 0.02, bayZ);
@@ -1962,17 +2066,28 @@ export default function Hsinchu3DStage({
         scene.add(group);
         vNode = {
           group,
+          bayIdx: chosenBay,
           bayX,
           bayZ,
           mode: v.arriving ? 'ARRIVING' : 'PARKED',
           phase: v.arriving ? 'ARRIVE_LANE' : 'PARKED',
-          phaseTimer: 0
+          phaseTimer: 0,
+          turnTheta: 0
         };
         vehicleNodes.set(v.id, vNode);
+      } else if (vNode.phase === 'OFFSCREEN' && !v.departed) {
+        // Vehicle returning from hospital: claim an open bay if its old bay was taken
+        if (usedBayIndices.has(vNode.bayIdx)) {
+          const freeBay = BAY_ALLOC_ORDER.find((bi) => !usedBayIndices.has(bi));
+          if (freeBay !== undefined) {
+            vNode.bayIdx = freeBay;
+            vNode.bayX = FIXED_BAY_X[freeBay];
+          }
+        }
+        usedBayIndices.add(vNode.bayIdx);
       }
 
-      vNode.bayX = bayX;
-      vNode.bayZ = bayZ;
+      bayCoordsByVehId.set(v.id, { x: vNode.bayX, z: vNode.bayZ });
       if (v.departed) {
         vNode.mode = 'DEPARTED';
       } else if (v.boarding) {
@@ -1984,7 +2099,7 @@ export default function Hsinchu3DStage({
       }
     });
 
-    // 3B. Sync Patients (including live walking/wheeling to ambulance rear tailgate during boarding!)
+    // 3B. Sync Diverse Patients (男女老少 + Stryker Electric Gurney + Live Walking/Boarding!)
     const zoneBuckets = { unknown: [], red: [], yellow: [], green: [], black: [] };
     patients.forEach((p) => {
       if (p.transported) return;
@@ -1996,13 +2111,13 @@ export default function Hsinchu3DStage({
     const caredLocations = [];
 
     const useRiggedPatient = !isClay && Boolean(kit.patient_rigged);
-    const patClips = kit._anims?.patient_rigged || [];
 
     Object.entries(zoneBuckets).forEach(([zoneKey, list]) => {
       list.forEach((p, slotIdx) => {
         activeIds.add(p.id);
         let node = patientNodes.get(p.id);
         const desiredPose = zoneKey === 'green' ? 'sitting' : 'supine';
+        const demographic = getPatientDemographic(p.id);
 
         // In rigged mode, ONE persistent multi-clip actor smoothly transitions LieSupine <-> Walk <-> SitIdle!
         // In clay mode, swap static clay pose mesh when transitioning supine <-> sitting.
@@ -2016,7 +2131,7 @@ export default function Hsinchu3DStage({
 
           const shirtPalette = isClay
             ? [0x38bdf8, 0xf97316, 0xa855f7, 0x10b981, 0xec4899, 0x3b82f6]
-            : [0x0f766e, 0x4338ca, 0x475569, 0x7e22ce, 0x0369a1, 0x9f1239, 0x3f6212, 0xb45309];
+            : DEMOGRAPHIC_SHIRTS[demographic] || DEMOGRAPHIC_SHIRTS.male;
           const shirtHex = shirtPalette[p.id % shirtPalette.length];
 
           const group = new THREE.Group();
@@ -2025,15 +2140,29 @@ export default function Hsinchu3DStage({
 
           let actor = null;
           let stretcherMesh = null;
+          let backpackMesh = null;
 
           if (useRiggedPatient) {
+            const rigKeyMap = {
+              male: 'patient_rigged',
+              female: 'patient_female',
+              elderly: 'patient_elderly',
+              child: 'patient_child'
+            };
+            const rigKey = kit[rigKeyMap[demographic]] ? rigKeyMap[demographic] : 'patient_rigged';
+            const clips = kit._anims?.[rigKey] || [];
             actor = createRiggedActor(
-              kit.patient_rigged,
-              patClips,
+              kit[rigKey],
+              clips,
               desiredPose === 'sitting' ? 'SitIdle' : 'LieSupine',
               { shirtHex }
             );
-            actor.model.position.y = desiredPose === 'sitting' ? 0.0 : 0.51;
+            actor.model.traverse((ch) => {
+              if (ch.name && ch.name.includes('Backpack')) backpackMesh = ch;
+            });
+            const supineY = demographic === 'child' ? 0.55 : 0.51;
+            actor.model.position.y = desiredPose === 'sitting' ? 0.0 : supineY;
+            if (backpackMesh) backpackMesh.visible = desiredPose === 'sitting';
             carrySubGroup.add(actor.model);
 
             if (kit.stretcher) {
@@ -2077,7 +2206,8 @@ export default function Hsinchu3DStage({
           badgeTex.colorSpace = THREE.SRGBColorSpace;
           const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, depthTest: false }));
           sprite.scale.set(isClay ? 1.9 : 1.72, isClay ? 1.9 : 1.72, 1);
-          sprite.position.set(0, desiredPose === 'sitting' ? 2.2 : 2.35, 0);
+          const badgeY = demographic === 'child' ? (desiredPose === 'sitting' ? 1.85 : 2.15) : (desiredPose === 'sitting' ? 2.2 : 2.35);
+          sprite.position.set(0, badgeY, 0);
           group.add(sprite);
 
           const spawnCol = slotIdx % 4;
@@ -2093,6 +2223,8 @@ export default function Hsinchu3DStage({
             carrySubGroup,
             actor,
             stretcherMesh,
+            backpackMesh,
+            demographic,
             contactShadow,
             isRigged: useRiggedPatient,
             carrierPair: null,
@@ -2109,6 +2241,9 @@ export default function Hsinchu3DStage({
         }
 
         node.pose = desiredPose;
+        if (node.backpackMesh) {
+          node.backpackMesh.visible = desiredPose === 'sitting';
+        }
         if (node.contactShadow) {
           if (desiredPose === 'sitting') {
             node.contactShadow.scale.set(0.84, 1, 0.48);
@@ -2117,7 +2252,8 @@ export default function Hsinchu3DStage({
           }
         }
         if (node.badgeSprite) {
-          node.badgeSprite.position.y = desiredPose === 'sitting' ? 2.2 : 2.35;
+          const isKid = node.demographic === 'child';
+          node.badgeSprite.position.y = isKid ? (desiredPose === 'sitting' ? 1.85 : 2.15) : (desiredPose === 'sitting' ? 2.2 : 2.35);
         }
         node.group.visible = true;
         const isSel = selectedPatientId === p.id;
