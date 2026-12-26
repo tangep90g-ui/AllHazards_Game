@@ -46,6 +46,7 @@ export default class Patient {
 
     this.status = 'unknown';
     this.triageHistory = []; // [{ color, expectedAtTime, timestamp }]
+    this.treatmentLog = []; // Case-by-case clinical audit log for Treatment Officer AAR debrief
     this.trueTriageStatus = this._calculateTrueStatus();
   }
 

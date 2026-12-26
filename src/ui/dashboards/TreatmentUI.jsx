@@ -71,7 +71,6 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
       : sel.vitals.mentalRaw === 'confused_immobile'
         ? '混亂'
         : '清醒';
-  const mentalBad = sel.vitals.mentalRaw === 'unconscious' || sel.vitals.mentalRaw === 'confused_immobile';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
@@ -138,19 +137,11 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
             </span>
           </div>
 
-          <div className="ah-num" style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.68rem', fontWeight: 800, flexShrink: 0 }}>
-            <span style={{ color: sel.vitals.resp === 0 || sel.vitals.resp > 30 ? '#fca5a5' : 'var(--hud-text-dim)' }}>
-              🫁{sel.vitals.resp}
-            </span>
-            <span style={{ color: sel.vitals.crt > 2.0 ? '#fca5a5' : 'var(--hud-text-dim)' }}>
-              ✋{sel.vitals.crt}s
-            </span>
-            <span style={{ color: mentalBad ? '#fca5a5' : 'var(--hud-text-dim)' }}>
-              🧠{mentalLabel}
-            </span>
-            <span style={{ color: hp < 40 ? '#f87171' : 'var(--hud-text)', fontWeight: 900 }}>
-              {hp}%
-            </span>
+          <div className="ah-num" style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.68rem', fontWeight: 800, flexShrink: 0, color: 'var(--hud-text)' }}>
+            <span>🫁{sel.vitals.resp}</span>
+            <span>✋{sel.vitals.crt}s</span>
+            <span>🧠{mentalLabel}</span>
+            <span style={{ fontWeight: 900 }}>{hp}%</span>
           </div>
         </div>
 
@@ -179,42 +170,59 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
               type="button"
               onClick={() => gameState.upgradePatientToRed(sel.id)}
               className="ah-btn"
-              title="依呼吸(>30)/CRT(>2s)/意識異常複核，判斷是否屬潛伏或惡化紅傷"
               style={{
                 minHeight: '38px',
                 padding: '0 0.5rem',
-                backgroundColor: sel.hasDeteriorated ? '#dc2626' : 'rgba(220,38,38,0.28)',
-                color: '#ffffff',
-                border: `1px solid ${sel.hasDeteriorated ? '#fca5a5' : 'rgba(248,113,113,0.55)'}`,
+                backgroundColor: 'rgba(255,255,255,0.1)',
+                color: 'var(--hud-text)',
+                border: '1px solid var(--hud-border)',
                 fontSize: '0.7rem'
               }}
             >
               <ArrowUpCircle size={13} />
-              <span>{sel.hasDeteriorated ? '惡化升紅!' : '複核升紅'}</span>
+              <span>改掛紅傷</span>
             </button>
           )}
 
-          {sel.vitals.resp === 0 && !sel.vitals.airwayOpened && (
-            <button
-              type="button"
-              onClick={() => gameState.performPatientLSI(sel.id, 'airway')}
-              className="ah-btn"
-              style={{ minHeight: '38px', padding: '0 0.5rem', backgroundColor: '#dc2626', color: '#fff', fontSize: '0.7rem' }}
-            >
-              {copy.triage.lsiAirwayBtn}
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={sel.vitals.airwayOpened}
+            onClick={() => gameState.performPatientLSI(sel.id, 'airway')}
+            className="ah-btn"
+            style={{
+              minHeight: '38px',
+              padding: '0 0.46rem',
+              backgroundColor: sel.vitals.airwayOpened ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.1)',
+              color: sel.vitals.airwayOpened ? 'var(--hud-text-dim)' : 'var(--hud-text)',
+              border: '1px solid var(--hud-border)',
+              fontSize: '0.68rem'
+            }}
+          >
+            {sel.vitals.airwayOpened ? '✓呼吸道' : '開呼吸道'}
+          </button>
 
-          {sel.vitals.hasMassiveBleed && !sel.vitals.tourniquetApplied && (
-            <button
-              type="button"
-              onClick={() => gameState.performPatientLSI(sel.id, 'tourniquet')}
-              className="ah-btn"
-              style={{ minHeight: '38px', padding: '0 0.5rem', backgroundColor: '#ea580c', color: '#fff', fontSize: '0.7rem' }}
-            >
-              {copy.triage.lsiTourniquetBtn}
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded}
+            onClick={() => gameState.performPatientLSI(sel.id, 'tourniquet')}
+            className="ah-btn"
+            style={{
+              minHeight: '38px',
+              padding: '0 0.46rem',
+              backgroundColor:
+                sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded
+                  ? 'rgba(255,255,255,0.05)'
+                  : 'rgba(255,255,255,0.1)',
+              color:
+                sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded
+                  ? 'var(--hud-text-dim)'
+                  : 'var(--hud-text)',
+              border: '1px solid var(--hud-border)',
+              fontSize: '0.68rem'
+            }}
+          >
+            {sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded ? '✓止血帶' : '止血帶'}
+          </button>
 
           <button
             type="button"
@@ -258,7 +266,6 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
                 disabled={idleAlsCount === 0}
                 onClick={() => gameState.assignEmtByType(sel.id, 'ALS')}
                 className="ah-btn"
-                title="高級救護員 (+19%/秒)，建議優先派給危急紅傷！"
                 style={{
                   minHeight: '38px',
                   padding: '0 0.4rem',
@@ -275,7 +282,6 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
                 disabled={idleBlsCount === 0}
                 onClick={() => gameState.assignEmtByType(sel.id, 'BLS')}
                 className="ah-btn"
-                title="中級救護員 (+10%/秒)，適合穩定黃傷或協助紅傷"
                 style={{
                   minHeight: '38px',
                   padding: '0 0.4rem',

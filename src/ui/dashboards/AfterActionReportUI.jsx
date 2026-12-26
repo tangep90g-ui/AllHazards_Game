@@ -631,6 +631,133 @@ export default function AfterActionReportUI({ gameStateData }) {
     ];
   }, [playerRole, metrics, accuracy, evalData, evacuatedCount, firstRedStr, copy.aar.kpis]);
 
+  // Case-by-case clinical audit items for Treatment Officer (逐案說明，局中零暗示!)
+  const treatmentCaseReviews = useMemo(() => {
+    if (playerRole !== 'TREATMENT') return [];
+    const medicalCases = patients.filter(
+      (p) =>
+        p.status === 'red' ||
+        p.status === 'yellow' ||
+        p.trueTriageStatus === 'red' ||
+        p.trueTriageStatus === 'yellow' ||
+        (p.treatmentLog && p.treatmentLog.length > 0)
+    );
+    return medicalCases
+      .map((p) => {
+        const log = p.treatmentLog || [];
+        const notes = [];
+        let hasIssue = false;
+
+        // 1. Under-triage / deterioration re-triage check
+        const upgradeEntry = log.find((e) => e.action === 'upgrade_red');
+        const wasLatentOrWorsened =
+          p.aiUnderTriaged ||
+          p.hasDeteriorated ||
+          (upgradeEntry && upgradeEntry.wasTrulyRed);
+        if (upgradeEntry) {
+          if (upgradeEntry.wasTrulyRed) {
+            notes.push({
+              ok: true,
+              text: `✓ 複核升紅精準：呼吸 ${upgradeEntry.resp}/分、CRT ${upgradeEntry.crt}s 已達危急標準，成功從黃區攔截潛伏／惡化紅傷。`
+            });
+          } else {
+            hasIssue = true;
+            notes.push({
+              ok: false,
+              text: `⚠️ 過度升紅：呼吸 ${upgradeEntry.resp}/分、CRT ${upgradeEntry.crt}s 且意識清醒，實為穩定黃傷，升紅會排擠真正重傷的 ALS 與救護車。`
+            });
+          }
+        } else if (p.status === 'yellow' && (p.trueTriageStatus === 'red' || p.aiUnderTriaged || p.hasDeteriorated)) {
+          hasIssue = true;
+          notes.push({
+            ok: false,
+            text: `⚠️ 漏抓潛伏／惡化紅傷：此案呼吸 ${p.vitals.resp}/分、CRT ${p.vitals.crt}s，應改掛紅傷並優先安排 ALS 與後送。`
+          });
+        }
+
+        // 2. LSI Airway & Tourniquet check
+        const airwayLog = log.find((e) => e.action === 'lsi_airway');
+        const tqLog = log.find((e) => e.action === 'lsi_tourniquet');
+        if (p.vitals.initialApnea || p.vitals.airwayObstruction) {
+          if (p.vitals.airwayOpened) {
+            notes.push({ ok: true, text: '✓ 及時暢通呼吸道（LSI），有效解除舌根阻塞並恢復呼吸。' });
+          } else {
+            hasIssue = true;
+            notes.push({ ok: false, text: '⚠️ 漏做暢通呼吸道：此案無呼吸屬舌根後倒阻塞，應第一時間暢通呼吸道。' });
+          }
+        } else if (airwayLog && !airwayLog.needed) {
+          notes.push({ ok: false, text: '💡 呼吸道本即暢通（呼吸正常），無須額外執行開呼吸道處置。' });
+        }
+
+        if (p.vitals.hasMassiveBleed) {
+          if (p.vitals.tourniquetApplied) {
+            notes.push({ ok: true, text: '✓ 確實綁上止血帶控制動脈大出血，成功減緩休克惡化。' });
+          } else {
+            hasIssue = true;
+            notes.push({ ok: false, text: '⚠️ 漏綁止血帶：此案有嚴重肢體大出血，應優先綁止血帶再持續穩定。' });
+          }
+        } else if (tqLog && !tqLog.needed) {
+          notes.push({ ok: false, text: '💡 此案無肢體動脈大出血，無須施用止血帶。' });
+        }
+
+        // 3. ALS vs BLS matching check
+        const emtLogs = log.filter((e) => e.action === 'assign_emt');
+        emtLogs.forEach((el) => {
+          if (el.emtType === 'ALS' && el.trueStatus !== 'red' && el.hadRedWaiting) {
+            hasIssue = true;
+            notes.push({
+              ok: false,
+              text: `⚠️ ALS 配置失衡：${el.time} 紅區仍有重傷等待，卻將高級 ${el.emtId}（+19%/s）派給黃傷，建議優先配給紅傷、黃傷交由 BLS 照護。`
+            });
+          } else if (el.emtType === 'ALS' && el.trueStatus === 'red') {
+            notes.push({ ok: true, text: `✓ 派員適切：指派高級 ${el.emtId} 優先搶救危急紅傷。` });
+          } else if (el.emtType === 'BLS' && el.trueStatus === 'yellow') {
+            notes.push({ ok: true, text: `✓ 人力分級得宜：由 ${el.emtId} 照護黃傷，保留 ALS 給紅區重傷。` });
+          }
+        });
+
+        // 4. Emergency IV Kit check
+        log
+          .filter((e) => e.action === 'kit')
+          .forEach((kl) => {
+            if (kl.isSmart) {
+              notes.push({ ok: true, text: `✓ 快速輸液時機精準（${kl.time} 於 HP ${kl.hpBefore}% 投予）。` });
+            } else {
+              hasIssue = true;
+              notes.push({
+                ok: false,
+                text: `💡 輸液包可再優化：${kl.time} 投予時為高血量黃傷（HP ${kl.hpBefore}%），留給低血量紅傷效益更大。`
+              });
+            }
+          });
+
+        // 5. Survival / outcome check
+        if (p.diedAvoidably) {
+          hasIssue = true;
+          notes.push({ ok: false, text: '⚠️ 結果：等待穩定期間血量歸零病故，須加快紅傷處置優先序。' });
+        } else if (p.isStabilized || p.transported) {
+          if (notes.length === 0) {
+            notes.push({ ok: true, text: '✓ 順利穩定傷患並移交後送，處置節奏良好。' });
+          }
+        } else if (emtLogs.length === 0) {
+          hasIssue = true;
+          notes.push({ ok: false, text: '⚠️ 尚未指派救護員穩定此案。' });
+        }
+
+        const actionChips = [];
+        emtLogs.forEach((el) => actionChips.push(`派 ${el.emtId}`));
+        if (p.vitals.airwayOpened) actionChips.push('開呼吸道');
+        if (p.vitals.tourniquetApplied) actionChips.push('止血帶');
+        log.filter((e) => e.action === 'kit').forEach((kl) => actionChips.push(`輸液(${kl.hpBefore}%)`));
+        if (upgradeEntry) actionChips.push('改掛紅傷');
+        if (p.diedAvoidably) actionChips.push('病故');
+        else if (p.isStabilized || p.transported) actionChips.push('已穩定');
+
+        return { patient: p, notes, actionChips, hasIssue, wasLatentOrWorsened };
+      })
+      .sort((a, b) => Number(b.hasIssue) - Number(a.hasIssue));
+  }, [playerRole, patients]);
+
   // Normalize fleet timeline & dispatch markers for SVG & Canvas rendering
   const timelineSeries = useMemo(() => {
     if (Array.isArray(fleetTimeline) && fleetTimeline.length >= 2) {
@@ -1346,8 +1473,92 @@ export default function AfterActionReportUI({ gameStateData }) {
           </button>
         </section>
 
+        {/* Case-by-Case Treatment Officer Clinical Debrief (逐案說明，對應局中零暗示原則!) */}
+        {playerRole === 'TREATMENT' && treatmentCaseReviews.length > 0 && (
+          <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+              <h2 style={{ fontSize: '0.92rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--accent)' }}>
+                <HeartPulse size={17} color="var(--accent)" />
+                🩺 處置官逐案臨床復盤（共 {treatmentCaseReviews.length} 案）
+              </h2>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 700 }}>
+                局中零提示自主處置 ・ 賽後逐案檢視臨床決策
+              </span>
+            </div>
+
+            {treatmentCaseReviews.map(({ patient: p, notes, actionChips, hasIssue }) => {
+              const trueBadge = COLOR_BADGE[p.trueTriageStatus] || COLOR_BADGE.yellow;
+              const mentalTxt =
+                p.vitals.mentalRaw === 'unconscious'
+                  ? '昏迷'
+                  : p.vitals.mentalRaw === 'confused_immobile'
+                    ? '意識混亂'
+                    : '清醒';
+              return (
+                <div
+                  key={p.id}
+                  style={{
+                    padding: '0.78rem',
+                    borderRadius: 'var(--radius-btn)',
+                    backgroundColor: 'var(--bg-surface)',
+                    borderLeft: `4px solid ${hasIssue ? 'var(--color-red)' : 'var(--color-green)'}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.42rem'
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+                    <span style={{ fontWeight: 900, fontSize: '0.84rem' }}>
+                      #{p.id} — {p.vitals.injuryPro}
+                    </span>
+                    <span
+                      style={{
+                        padding: '2px 7px',
+                        borderRadius: '5px',
+                        backgroundColor: trueBadge.bg,
+                        color: trueBadge.fg,
+                        fontSize: '0.7rem',
+                        fontWeight: 900
+                      }}
+                    >
+                      實際等級：{trueBadge.pro}
+                    </span>
+                  </div>
+
+                  <div className="ah-num" style={{ fontSize: '0.72rem', color: 'var(--text-dim)', display: 'flex', flexWrap: 'wrap', gap: '0.55rem' }}>
+                    <span>🫁 呼吸 {p.vitals.initialResp}→{p.vitals.resp}/分</span>
+                    <span>✋ CRT {p.vitals.initialCrt}s</span>
+                    <span>🧠 {mentalTxt}</span>
+                    {actionChips.length > 0 && (
+                      <span style={{ color: 'var(--accent)', fontWeight: 800 }}>
+                        本局處置：{actionChips.join(' ・ ')}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.24rem' }}>
+                    {notes.map((n, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          fontSize: '0.76rem',
+                          lineHeight: 1.48,
+                          color: n.ok ? 'var(--color-green)' : 'var(--text-main)',
+                          fontWeight: 600
+                        }}
+                      >
+                        {n.text}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
+
         {/* Per-Patient START Flowchart Mistake Review */}
-        {(playerRole === 'TRIAGE' || playerRole === 'TREATMENT' || mistakes.length > 0) && (
+        {(playerRole === 'TRIAGE' || mistakes.length > 0) && playerRole !== 'TREATMENT' && (
           <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
             <h2 style={{ fontSize: '0.92rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <AlertCircle size={17} color="var(--accent)" />

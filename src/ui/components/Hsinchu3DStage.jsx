@@ -532,7 +532,7 @@ function makeTriageTarpTexture(bgHex, borderHex, title, subtitle, textHex = '#ff
   return tex;
 }
 
-function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) {
+function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false, role = 'TRIAGE') {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, 160, 160);
 
@@ -548,10 +548,10 @@ function drawCircularPatientMarker(canvas, patient, isSelected, isClay = false) 
   } else if (status === 'black') {
     coreBg = '#334155';
     symbol = patient.coveredBlack ? '✓' : '—';
-  } else if (patient.hasDeteriorated && status === 'yellow') {
+  } else if (role !== 'TREATMENT' && patient.hasDeteriorated && status === 'yellow') {
     coreBg = '#dc2626';
     symbol = '!';
-  } else if (patient.hasMatCare === false) {
+  } else if (role === 'TRANSPORT' && patient.hasMatCare === false) {
     coreBg = '#dc2626';
     symbol = '!';
   } else if (patient.isStabilized || status === 'green') {
@@ -1367,8 +1367,8 @@ function getCameraPresets(isPortrait) {
     },
     TRIAGE_VIEW: {
       label: '檢傷視角',
-      pos: isPortrait ? [0, 22, 6.8] : [0, 17, 7.2],
-      target: [0, 0.7, -7.2]
+      pos: isPortrait ? [0, 25.5, 11.2] : [0, 19.5, 11.0],
+      target: [0.4, 0.5, -5.6]
     },
     TREATMENT_VIEW: {
       label: '處置視角',
@@ -1740,6 +1740,23 @@ export default function Hsinchu3DStage({
     const clinicalRingGeo = new THREE.RingGeometry(0.85, 1.15, 28);
     clinicalRingGeo.rotateX(-Math.PI / 2);
 
+    // 3D Megaphone Broadcast Soundwave Pulse Ring (radiates from Triage Tent across Hot Zone!)
+    const megaphoneWaveMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const megaphoneWaveMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.8, 1.15, 48).rotateX(-Math.PI / 2),
+      megaphoneWaveMat
+    );
+    megaphoneWaveMesh.position.set(8.6, 0.25, -6.2);
+    megaphoneWaveMesh.visible = false;
+    scene.add(megaphoneWaveMesh);
+    const megaphonePulse = { active: false, age: 0 };
+
     const patientNodes = new Map();
     const vehicleNodes = new Map();
     const emtPool = [];
@@ -1915,6 +1932,20 @@ export default function Hsinchu3DStage({
         });
       });
 
+      if (megaphonePulse.active) {
+        megaphonePulse.age += dt;
+        const p = megaphonePulse.age / 1.45;
+        if (p >= 1) {
+          megaphonePulse.active = false;
+          megaphoneWaveMesh.visible = false;
+        } else {
+          megaphoneWaveMesh.visible = true;
+          const sc = 1 + p * 18;
+          megaphoneWaveMesh.scale.set(sc, 1, sc);
+          megaphoneWaveMat.opacity = (1 - p) * 0.78;
+        }
+      }
+
       // Realistic Skeletal Walking & Wheeled Spring Gurney Pushing (ZERO Floating / ZERO Sliding!)
       patientNodes.forEach((node, pid) => {
         if (!node.group.visible) {
@@ -1926,7 +1957,8 @@ export default function Hsinchu3DStage({
         const dz = node.targetPos.z - cur.z;
         const dist = Math.hypot(dx, dz);
         const isMoving = dist > 0.12;
-        const speed = node.isBoarding ? 4.8 : node.pose === 'sitting' ? 3.2 : 3.1;
+        const isWalkPose = node.pose === 'sitting' || node.pose === 'standing';
+        const speed = node.isBoarding ? 4.4 : isWalkPose ? 2.45 : 3.0;
 
         if (isMoving) {
           const step = Math.min(dist, speed * dt);
@@ -1943,8 +1975,9 @@ export default function Hsinchu3DStage({
           cur.x = node.targetPos.x;
           cur.z = node.targetPos.z;
           cur.y += (node.targetPos.y - cur.y) * Math.min(1, dt * 10);
-          // Rest neatly aligned on mat
-          let diff = 0 - node.group.rotation.y;
+          // Rest neatly aligned (walking untriaged gently looks around while waiting)
+          const restYaw = node.pose === 'standing' ? Math.sin(t * 0.8 + pid) * 0.35 : 0;
+          let diff = restYaw - node.group.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           node.group.rotation.y += diff * Math.min(1, dt * 6);
@@ -1953,17 +1986,17 @@ export default function Hsinchu3DStage({
         // Drive real skeletal AnimationMixer + Wheeled Spring Gurney (彈動擔架床) Choreography!
         if (node.isRigged && node.actor) {
           node.actor.mixer.update(dt);
-          if (node.pose === 'sitting' || node.pose === 'standing') {
-            // Ambulatory Green / Walking-Wounded Patient: stands or walks on own two feet -> sits naturally on green tarp!
+          if (isWalkPose) {
+            // Ambulatory / Green Patient: NEVER uses a stretcher or EMT carriers — walks on own two feet!
             releaseCarrierPair(node);
             if (node.stretcherMesh) {
               node.stretcherMesh.visible = false;
               node.stretcherMesh.scale.y = 1.0;
             }
-            node.actor.model.position.y += (0.0 - node.actor.model.position.y) * Math.min(1, dt * 10);
-            node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
+            node.actor.model.position.y += (0.0 - node.actor.model.position.y) * Math.min(1, dt * 12);
+            node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 12);
             if (isMoving) {
-              node.actor.fadeTo('Walk', 0.18, speed / 2.25);
+              node.actor.fadeTo('Walk', 0.16, speed / 2.1);
             } else if (node.isBoarding || node.pose === 'standing') {
               node.actor.fadeTo('Idle', 0.2, 1.0);
             } else {
@@ -2025,7 +2058,7 @@ export default function Hsinchu3DStage({
             }
           } else {
             node.carrySubGroup.position.y += (0 - node.carrySubGroup.position.y) * Math.min(1, dt * 10);
-            if (isMoving && node.pose === 'sitting') {
+            if (isMoving && isWalkPose) {
               node.carrySubGroup.rotation.z = Math.sin(t * 10 + pid) * 0.12;
             } else {
               node.carrySubGroup.rotation.z *= 0.8;
@@ -2293,6 +2326,8 @@ export default function Hsinchu3DStage({
       haloGeo,
       haloTex,
       clinicalRingGeo,
+      megaphonePulse,
+      lastMegaphoneTs: 0,
       tacticalZonesGroup,
       tacticalMarkersGroup,
       cmdSectionBadges,
@@ -2617,6 +2652,15 @@ export default function Hsinchu3DStage({
       }
     });
 
+    // Trigger 3D megaphone soundwave pulse whenever player broadcasts evacuation!
+    if (gameStateData.lastMegaphoneTs && gameStateData.lastMegaphoneTs !== eng.lastMegaphoneTs) {
+      eng.lastMegaphoneTs = gameStateData.lastMegaphoneTs;
+      if (eng.megaphonePulse) {
+        eng.megaphonePulse.active = true;
+        eng.megaphonePulse.age = 0;
+      }
+    }
+
     // 3B. Sync Diverse Patients (男女老少 + Stryker Electric Gurney + Live Walking/Boarding!)
     const zoneBuckets = { unknown: [], red: [], yellow: [], green: [], black: [] };
     patients.forEach((p) => {
@@ -2634,8 +2678,9 @@ export default function Hsinchu3DStage({
       list.forEach((p, slotIdx) => {
         activeIds.add(p.id);
         let node = patientNodes.get(p.id);
-        const isWalkingUntriaged = zoneKey === 'unknown' && p.vitals?.mentalRaw === 'obedient_walking';
-        const desiredPose = zoneKey === 'green' ? 'sitting' : isWalkingUntriaged ? 'standing' : 'supine';
+        // ANY walking-capable casualty OR patient triaged Green MUST NEVER use a stretcher!
+        const isAmbulatory = zoneKey === 'green' || p.vitals?.mentalRaw === 'obedient_walking';
+        const desiredPose = zoneKey === 'green' ? 'sitting' : isAmbulatory ? 'standing' : 'supine';
         const demographic = getPatientDemographic(p.id);
 
         // In rigged mode, ONE persistent multi-clip actor smoothly transitions LieSupine <-> Walk <-> SitIdle!
@@ -2775,6 +2820,12 @@ export default function Hsinchu3DStage({
         }
 
         node.pose = desiredPose;
+        if (node.stretcherMesh) {
+          node.stretcherMesh.visible = desiredPose === 'supine';
+        }
+        if (desiredPose !== 'supine') {
+          releaseCarrierPair(node);
+        }
         if (node.backpackMesh) {
           node.backpackMesh.visible = desiredPose !== 'supine';
         }
@@ -2794,27 +2845,32 @@ export default function Hsinchu3DStage({
         node.haloMesh.visible = isSel;
         node.sheetGroup.visible = Boolean(p.coveredBlack);
 
-        // Role-Specific 3D Clinical Cue Rings (Teaches visual clinical observation in 3D!)
+        // Role-Specific 3D Clinical Cue Rings
+        // NOTE: In TREATMENT mode, NO diagnostic hint rings — only show active treating ALS/BLS EMT ring!
         if (node.clinicalRingMesh) {
           const activeTreatingEmt = emts.find((e) => e.patientId === p.id);
-          if (p.vitals?.hasMassiveBleed && !p.vitals?.tourniquetApplied && p.hp > 0 && p.status !== 'black') {
+          if (role === 'TREATMENT') {
+            if (activeTreatingEmt) {
+              node.clinicalRingMesh.visible = true;
+              node.clinicalRingMesh.material.color.setHex(activeTreatingEmt.type === 'ALS' ? 0xf59e0b : 0x38bdf8);
+            } else {
+              node.clinicalRingMesh.visible = false;
+            }
+          } else if (p.vitals?.hasMassiveBleed && !p.vitals?.tourniquetApplied && p.hp > 0 && p.status !== 'black') {
             node.clinicalRingMesh.visible = true;
             node.clinicalRingMesh.material.color.setHex(0xef4444); // Crimson arterial bleed!
           } else if (role === 'TRIAGE' && (p.vitals?.resp === 0 || p.vitals?.initialApnea) && !p.vitals?.airwayOpened && p.status === 'unknown') {
             node.clinicalRingMesh.visible = true;
             node.clinicalRingMesh.material.color.setHex(0x06b6d4); // Cyan airway obstruction check!
-          } else if ((role === 'TREATMENT' || role === 'TRIAGE') && p.hasDeteriorated && p.status === 'yellow') {
+          } else if (role === 'TRIAGE' && p.hasDeteriorated && p.status === 'yellow') {
             node.clinicalRingMesh.visible = true;
             node.clinicalRingMesh.material.color.setHex(0xf59e0b); // Amber shock deterioration!
-          } else if (role === 'TREATMENT' && activeTreatingEmt) {
-            node.clinicalRingMesh.visible = true;
-            node.clinicalRingMesh.material.color.setHex(activeTreatingEmt.type === 'ALS' ? 0xf59e0b : 0x38bdf8);
           } else {
             node.clinicalRingMesh.visible = false;
           }
         }
 
-        drawCircularPatientMarker(node.badgeCanvas, p, isSel, isClay);
+        drawCircularPatientMarker(node.badgeCanvas, p, isSel, isClay, role);
         node.badgeTex.needsUpdate = true;
 
         if (p.boardingVehicleId && bayCoordsByVehId.has(p.boardingVehicleId)) {

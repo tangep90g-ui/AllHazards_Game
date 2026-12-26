@@ -776,14 +776,24 @@ class StateManager {
 
       const worsened = p.tickDeterioration(diffCfg.decayMult);
       if (worsened) {
-        globalEvents.emit('INCIDENT_EVENT', {
-          name: `病患 #${p.id} 休克惡化`,
-          publicName: `傷患 #${p.id} 狀況惡化轉危急！`,
-          description: `病患 #${p.id} 出現休克徵象（CRT > 2s），請改掛紅傷並優先後送！`,
-          publicDescription: `傷患 #${p.id} 內出血惡化了，請換成紅牌並優先派車送醫！`,
-          type: 'WARNING',
-          value: 0
+        p.treatmentLog = p.treatmentLog || [];
+        p.treatmentLog.push({
+          action: 'deteriorated',
+          time: this._formatElapsedTimestamp(),
+          resp: p.vitals.resp,
+          crt: p.vitals.crt
         });
+        // In TREATMENT mode, do NOT hint mid-game — let the officer read vitals & review case-by-case in AAR!
+        if (role !== 'TREATMENT') {
+          globalEvents.emit('INCIDENT_EVENT', {
+            name: `病患 #${p.id} 休克惡化`,
+            publicName: `傷患 #${p.id} 狀況惡化轉危急！`,
+            description: `病患 #${p.id} 出現休克徵象（CRT > 2s），請改掛紅傷並優先後送！`,
+            publicDescription: `傷患 #${p.id} 內出血惡化了，請換成紅牌並優先派車送醫！`,
+            type: 'WARNING',
+            value: 0
+          });
+        }
       }
 
       const treatingEmt = this.state.emts.find((e) => e.patientId === p.id);
@@ -1051,12 +1061,23 @@ class StateManager {
     if (!p || p.isStabilized || p.hp <= 0) return false;
 
     this.state.skillsCooldown.emergency_kit = 5;
+    const hpBefore = Math.round(p.hp);
     const isSmart = p.status === 'red' || p.trueTriageStatus === 'red' || p.hp <= 68;
     if (isSmart) {
       this.state.metrics.emergencyKitSmartCount += 1;
     } else {
       this.state.metrics.emergencyKitWastedCount += 1;
     }
+
+    p.treatmentLog = p.treatmentLog || [];
+    p.treatmentLog.push({
+      action: 'kit',
+      time: this._formatElapsedTimestamp(),
+      hpBefore,
+      patientStatus: p.status,
+      trueStatus: p.trueTriageStatus,
+      isSmart
+    });
 
     p.hp = Math.min(100, p.hp + 30);
     this.state.score += isSmart ? 70 : 15;
@@ -1072,16 +1093,7 @@ class StateManager {
       }
       this.state.score += 100;
     }
-    if (this.state.playerRole === 'TREATMENT' && !isSmart) {
-      globalEvents.emit('INCIDENT_EVENT', {
-        name: '輸液資源提示',
-        publicName: '急救包留給危急重傷更好！',
-        description: `#${p.id} 目前為高血量黃傷（HP>68%），建議將快速輸液包留給低血量紅傷！`,
-        publicDescription: `#${p.id} 血量還很高，把快速急救包留給快沒血的紅傷更有效喔！`,
-        type: 'WARNING',
-        value: 0
-      });
-    }
+    // No mid-game coaching hint in TREATMENT mode — audited case-by-case in AAR!
     this.emitUpdate();
     return true;
   }
@@ -1091,29 +1103,35 @@ class StateManager {
     if (!p || p.status === 'red') return;
 
     const isTrulyRed = p.trueTriageStatus === 'red' || p.hasDeteriorated || p.aiUnderTriaged;
+    p.status = 'red';
+    p.treatmentLog = p.treatmentLog || [];
+    p.treatmentLog.push({
+      action: 'upgrade_red',
+      time: this._formatElapsedTimestamp(),
+      wasTrulyRed: isTrulyRed,
+      resp: p.vitals.resp,
+      crt: p.vitals.crt,
+      mentalRaw: p.vitals.mentalRaw
+    });
+
     if (isTrulyRed) {
-      p.status = 'red';
       p.aiUnderTriaged = false;
       this.state.metrics.interceptedUpgrades += 1;
       this.state.score += 180;
-      globalEvents.emit('INCIDENT_EVENT', {
-        name: '✓ 成功攔截潛伏紅傷',
-        publicName: '成功發現危急傷患！',
-        description: `透過生命徵象複核，及時將 #${p.id}（呼吸 ${p.vitals.resp} / CRT ${p.vitals.crt}s）升級為紅傷搶救！(+180)`,
-        publicDescription: `你仔細看生命徵象，成功把 #${p.id} 換成紅牌優先搶救！(+180)`,
-        type: 'BONUS',
-        value: 180
-      });
     } else {
       this.state.metrics.falseUpgrades += 1;
       this.state.score -= 70;
+    }
+
+    // In TREATMENT mode, keep execution neutral with NO mid-game spoiler; explain case-by-case in AAR!
+    if (this.state.playerRole !== 'TREATMENT') {
       globalEvents.emit('INCIDENT_EVENT', {
-        name: '⚠️ 過度升級（實為穩定黃傷）',
-        publicName: '這名傷患生命徵象穩定，維持黃牌即可',
-        description: `#${p.id} 呼吸 ${p.vitals.resp}/分、CRT ${p.vitals.crt}s 且意識清醒，不符合紅傷標準，勿佔用紅區資源！(-70)`,
-        publicDescription: `#${p.id} 呼吸和循環都穩定，維持黃牌就好，避免佔用紅區資源！(-70)`,
-        type: 'PENALTY',
-        value: -70
+        name: isTrulyRed ? '✓ 攔截潛伏紅傷' : '改列紅傷處置',
+        publicName: isTrulyRed ? '成功發現危急傷患！' : '已將傷患改列紅區',
+        description: `已將病患 #${p.id} 改掛紅傷。`,
+        publicDescription: `已將 #${p.id} 換成紅牌。`,
+        type: isTrulyRed ? 'BONUS' : 'WARNING',
+        value: isTrulyRed ? 180 : -70
       });
     }
     this._recalcCoupledManpower();
@@ -1196,27 +1214,44 @@ class StateManager {
     const p = this.state.patients.find((x) => x.id === patientId);
     if (!p) return null;
 
+    p.treatmentLog = p.treatmentLog || [];
+
     if (lsiType === 'airway') {
+      const needed = p.vitals.resp === 0 || p.vitals.initialApnea;
       const wasUnopened = !p.vitals.airwayOpened;
       const resumed = p.openAirway();
       if (wasUnopened) {
-        this.state.metrics.lsiPerformed += 1;
-        this.state.metrics.lsiDoneAirway += 1;
+        if (needed) {
+          this.state.metrics.lsiPerformed += 1;
+          this.state.metrics.lsiDoneAirway += 1;
+          p.treatmentLog.push({ action: 'lsi_airway', time: this._formatElapsedTimestamp(), resumed, needed: true });
+          if (resumed) this.state.score += 100;
+        } else {
+          p.treatmentLog.push({ action: 'lsi_airway', time: this._formatElapsedTimestamp(), resumed: false, needed: false });
+        }
       }
-      if (resumed) this.state.score += 100;
       this.emitUpdate();
       return { type: 'airway', resumed };
     }
 
     if (lsiType === 'tourniquet') {
-      const applied = p.applyTourniquet();
-      if (applied) {
-        this.state.metrics.lsiPerformed += 1;
-        this.state.metrics.lsiDoneBleed += 1;
-        this.state.score += 80;
+      const needed = Boolean(p.vitals.hasMassiveBleed);
+      if (needed) {
+        const applied = p.applyTourniquet();
+        if (applied) {
+          this.state.metrics.lsiPerformed += 1;
+          this.state.metrics.lsiDoneBleed += 1;
+          p.treatmentLog.push({ action: 'lsi_tourniquet', time: this._formatElapsedTimestamp(), needed: true });
+          this.state.score += 80;
+          this.emitUpdate();
+        }
+        return { type: 'tourniquet', applied };
+      } else if (!p.vitals.tourniquetAttemptedUnneeded) {
+        p.vitals.tourniquetAttemptedUnneeded = true;
+        p.treatmentLog.push({ action: 'lsi_tourniquet', time: this._formatElapsedTimestamp(), needed: false });
         this.emitUpdate();
       }
-      return { type: 'tourniquet', applied };
+      return { type: 'tourniquet', applied: false };
     }
     return null;
   }
@@ -1427,26 +1462,32 @@ class StateManager {
       if (actionId === 'action_megaphone') {
         let collected = 0;
         this.state.patients.forEach((p) => {
-          if (p.status === 'unknown' && p.trueTriageStatus === 'green') {
+          if (
+            !p.transported &&
+            p.status === 'unknown' &&
+            (p.trueTriageStatus === 'green' || p.vitals?.mentalRaw === 'obedient_walking')
+          ) {
             p.status = 'green';
             p.lastExpectedStatus = 'green';
+            p.evacuatedByMegaphone = true;
             collected++;
           }
         });
         this.state.metrics.megaphoneEvacCount += collected;
+        this.state.lastMegaphoneTs = Date.now();
         const bonus = collected * 60;
         this.state.score += bonus;
         this._recalcCoupledManpower();
         globalEvents.emit('INCIDENT_EVENT', {
-          name: '擴音器輕傷疏散至綠區地墊',
-          publicName: '廣播集合成功！',
+          name: '擴音器輕傷疏散',
+          publicName: '廣播疏散啟動！',
           description:
             collected > 0
-              ? `引導 ${collected} 名可行走輕傷患移往 3D 綠區地墊 (+${bonus})`
+              ? `${collected} 名可行走輕傷患聽從廣播，正自行步行移往綠區安全地墊！(+${bonus})`
               : '目前現場無尚未標記之可行走輕傷患。',
           publicDescription:
             collected > 0
-              ? `有 ${collected} 位走得動的輕傷民眾走到綠色地墊集合囉！(+${bonus})`
+              ? `有 ${collected} 位走得動的輕傷民眾正自己走到綠色安全區！(+${bonus})`
               : '目前現場沒有還沒檢查且走得動的人囉！',
           type: 'BONUS',
           value: bonus
@@ -1627,8 +1668,18 @@ class StateManager {
     if (byPlayer && this.state.playerRole === 'TREATMENT') {
       const isRed = patient.status === 'red' || patient.trueTriageStatus === 'red';
       const hasRedWaiting = this.state.patients.some(
-        (x) => !x.transported && !x.isStabilized && x.hp > 0 && x.status === 'red' && !this.state.emts.some((e) => e.patientId === x.id)
+        (x) => !x.transported && !x.isStabilized && x.hp > 0 && x.status === 'red' && x.id !== patient.id && !this.state.emts.some((e) => e.patientId === x.id)
       );
+      patient.treatmentLog = patient.treatmentLog || [];
+      patient.treatmentLog.push({
+        action: 'assign_emt',
+        time: this._formatElapsedTimestamp(),
+        emtId: emt.id,
+        emtType: emt.type,
+        patientStatus: patient.status,
+        trueStatus: patient.trueTriageStatus,
+        hadRedWaiting: hasRedWaiting
+      });
       if (emt.type === 'ALS') {
         if (isRed) {
           this.state.metrics.alsToRedCount += 1;
@@ -1637,14 +1688,6 @@ class StateManager {
           this.state.metrics.alsToYellowCount += 1;
           if (hasRedWaiting) {
             this.state.score -= 30;
-            globalEvents.emit('INCIDENT_EVENT', {
-              name: '⚠️ ALS 人力分級提醒',
-              publicName: '高級救護員優先給紅傷！',
-              description: `紅區仍有重傷等待處置，建議將高級 ALS 優先配給紅傷，黃傷改派 BLS 照護！`,
-              publicDescription: `紅區還有危急重傷！建議把高級救護員（ALS）留給紅牌，黃牌派 BLS 即可！`,
-              type: 'WARNING',
-              value: 0
-            });
           }
         }
       } else {

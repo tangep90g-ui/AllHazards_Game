@@ -50,12 +50,13 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
   const untriagedPatients = activeScenePatients.filter((p) => p.status === 'unknown');
   const sel = patients.find((p) => p.id === selectedPatientId && !p.transported) || null;
 
-  // Auto-select first untriaged patient for instant zero-scroll gameplay
+  // Auto-select first untriaged patient (also advances immediately if current patient walked off via Megaphone!)
   useEffect(() => {
-    if (!sel && untriagedPatients.length > 0) {
+    const walkedAway = sel && sel.evacuatedByMegaphone && sel.status === 'green' && untriagedPatients.length > 0;
+    if ((!sel || walkedAway) && untriagedPatients.length > 0) {
       setSelectedPatientId(untriagedPatients[0].id);
     }
-  }, [sel?.id, untriagedPatients.length, setSelectedPatientId]);
+  }, [sel?.id, sel?.status, sel?.evacuatedByMegaphone, untriagedPatients.length, setSelectedPatientId]);
 
   useEffect(() => {
     if (!sel) return;

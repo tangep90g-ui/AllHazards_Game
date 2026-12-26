@@ -574,8 +574,8 @@ export default function CommandCenterUI() {
                     }}
                   />
                 </div>
-                <span className="ah-num" style={{ fontSize: '0.66rem', fontWeight: 900, color: '#86efac', whiteSpace: 'nowrap' }}>
-                  攔截紅傷 {metrics.interceptedUpgrades || 0}
+                <span className="ah-num" style={{ fontSize: '0.66rem', fontWeight: 900, color: 'var(--hud-text-dim)', whiteSpace: 'nowrap' }}>
+                  待穩 {redUnstable + yellowUnstable} 人
                 </span>
               </div>
             )}
