@@ -679,29 +679,49 @@ export default function AfterActionReportUI({ gameStateData }) {
           });
         }
 
-        // 2. LSI Airway & Tourniquet check
+        // 2. LSI Airway, Limb Tourniquet & Torso Direct Pressure / Chest Seal check
         const airwayLog = log.find((e) => e.action === 'lsi_airway');
         const tqLog = log.find((e) => e.action === 'lsi_tourniquet');
+        const prLog = log.find((e) => e.action === 'lsi_pressure');
         if (p.vitals.initialApnea || p.vitals.airwayObstruction) {
           if (p.vitals.airwayOpened) {
-            notes.push({ ok: true, text: '✓ 及時暢通呼吸道（LSI），有效解除舌根阻塞並恢復呼吸。' });
+            notes.push({ ok: true, text: '✓ 及時暢通呼吸道（LSI），有效解除舌根阻塞並確認呼吸狀態。' });
           } else {
             hasIssue = true;
-            notes.push({ ok: false, text: '⚠️ 漏做暢通呼吸道：此案無呼吸屬舌根後倒阻塞，應第一時間暢通呼吸道。' });
+            notes.push({ ok: false, text: '⚠️ 漏做暢通呼吸道：此案無呼吸，依 START 原則須第一時間暢通呼吸道確認。' });
           }
         } else if (airwayLog && !airwayLog.needed) {
-          notes.push({ ok: false, text: '💡 呼吸道本即暢通（呼吸正常），無須額外執行開呼吸道處置。' });
+          notes.push({ ok: false, text: '💡 呼吸道本即暢通（有自發呼吸），無須額外執行暢通呼吸道。' });
         }
 
-        if (p.vitals.hasMassiveBleed) {
+        if (p.vitals.hasLimbBleed) {
           if (p.vitals.tourniquetApplied) {
-            notes.push({ ok: true, text: '✓ 確實綁上止血帶控制動脈大出血，成功減緩休克惡化。' });
+            notes.push({ ok: true, text: '✓ 正確使用「四肢止血帶」控制四肢動脈大出血，有效減緩休克惡化。' });
           } else {
             hasIssue = true;
-            notes.push({ ok: false, text: '⚠️ 漏綁止血帶：此案有嚴重肢體大出血，應優先綁止血帶再持續穩定。' });
+            notes.push({ ok: false, text: '⚠️ 漏綁四肢止血帶：此案為四肢動脈大出血，應第一時間使用四肢止血帶止血。' });
           }
-        } else if (tqLog && !tqLog.needed) {
-          notes.push({ ok: false, text: '💡 此案無肢體動脈大出血，無須施用止血帶。' });
+        } else if (p.vitals.hasTorsoBleed) {
+          if (p.vitals.tourniquetWrongSite || tqLog?.wrongSite) {
+            hasIssue = true;
+            notes.push({
+              ok: false,
+              text: '⛔ 臨床禁忌誤用止血帶：此案為胸腹部／軀幹穿刺出血，止血帶僅適用於四肢動脈，絕不可用於胸腹部！應改採「加壓止血／胸封」並優先後送手術。'
+            });
+          }
+          if (p.vitals.pressureDressingApplied) {
+            notes.push({ ok: true, text: '✓ 正確採「加壓止血／胸封」處置胸腹部穿刺出血，符合臨床創傷指引。' });
+          } else {
+            hasIssue = true;
+            notes.push({ ok: false, text: '⚠️ 漏做加壓止血／胸封：胸腹部出血無法上止血帶，應以「加壓／胸封」控制滲血並盡速後送。' });
+          }
+        } else {
+          if (tqLog && !tqLog.needed) {
+            notes.push({ ok: false, text: '💡 此案無四肢動脈大出血，無須施用四肢止血帶。' });
+          }
+          if (prLog && !prLog.needed) {
+            notes.push({ ok: false, text: '💡 此案無胸腹部穿刺大出血，無須施用加壓／胸封處置。' });
+          }
         }
 
         // 3. ALS vs BLS matching check
@@ -751,7 +771,9 @@ export default function AfterActionReportUI({ gameStateData }) {
         const actionChips = [];
         emtLogs.forEach((el) => actionChips.push(`派 ${el.emtId}`));
         if (p.vitals.airwayOpened) actionChips.push('開呼吸道');
-        if (p.vitals.tourniquetApplied) actionChips.push('止血帶');
+        if (p.vitals.tourniquetApplied) actionChips.push('四肢止血帶');
+        else if (p.vitals.tourniquetWrongSite) actionChips.push('⛔誤用止血帶(胸腹)');
+        if (p.vitals.pressureDressingApplied) actionChips.push('加壓／胸封');
         log.filter((e) => e.action === 'kit').forEach((kl) => actionChips.push(`輸液(${kl.hpBefore}%)`));
         if (upgradeEntry) actionChips.push('改掛紅傷');
         if (p.diedAvoidably) actionChips.push('病故');
@@ -759,6 +781,74 @@ export default function AfterActionReportUI({ gameStateData }) {
 
         return { patient: p, notes, actionChips, hasIssue, wasLatentOrWorsened };
       })
+      .sort((a, b) => Number(b.hasIssue) - Number(a.hasIssue));
+  }, [playerRole, patients]);
+
+  // Case-by-case LSI Clinical Debrief for Triage Officer (audits airway, limb tourniquet vs torso pressure!)
+  const triageLsiReviews = useMemo(() => {
+    if (playerRole !== 'TRIAGE') return [];
+    return patients
+      .filter((p) => {
+        const log = p.treatmentLog || [];
+        return (
+          p.vitals.initialApnea ||
+          p.vitals.airwayObstruction ||
+          p.vitals.hasLimbBleed ||
+          p.vitals.hasTorsoBleed ||
+          p.vitals.tourniquetWrongSite ||
+          log.some((e) => e.action?.startsWith('lsi_'))
+        );
+      })
+      .map((p) => {
+        const log = p.treatmentLog || [];
+        const notes = [];
+        let hasIssue = false;
+
+        if (p.vitals.initialApnea || p.vitals.airwayObstruction) {
+          if (p.vitals.airwayOpened) {
+            notes.push({ ok: true, text: '✓ 無呼吸傷患已先執行「暢通呼吸道」確認是否恢復呼吸。' });
+          } else {
+            hasIssue = true;
+            notes.push({ ok: false, text: '⚠️ 漏做暢通呼吸道：遇無呼吸傷患必先開呼吸道確認，不可直接貼黑牌！' });
+          }
+        } else if (log.some((e) => e.action === 'lsi_airway' && !e.needed)) {
+          notes.push({ ok: false, text: '💡 此案已有自發呼吸，無須執行暢通呼吸道。' });
+        }
+
+        if (p.vitals.hasLimbBleed) {
+          if (p.vitals.tourniquetApplied) {
+            notes.push({ ok: true, text: '✓ 四肢動脈大出血已優先施用「四肢止血帶」止血。' });
+          } else {
+            hasIssue = true;
+            notes.push({ ok: false, text: '⚠️ 漏綁四肢止血帶：大腿股動脈大出血應於檢傷當下立即綁止血帶！' });
+          }
+        } else if (p.vitals.hasTorsoBleed) {
+          if (p.vitals.tourniquetWrongSite) {
+            hasIssue = true;
+            notes.push({
+              ok: false,
+              text: '⛔ 禁忌誤用止血帶：此案為胸腹部穿刺出血，止血帶絕不可用於胸腹部！應改採「加壓／胸封」。'
+            });
+          }
+          if (p.vitals.pressureDressingApplied) {
+            notes.push({ ok: true, text: '✓ 胸腹部穿刺出血正確執行「加壓／胸封」處置。' });
+          } else {
+            hasIssue = true;
+            notes.push({ ok: false, text: '⚠️ 胸腹部大出血不可上止血帶，應執行「加壓／胸封」並立即判紅優先後送。' });
+          }
+        } else {
+          if (log.some((e) => e.action === 'lsi_tourniquet' && !e.needed)) {
+            hasIssue = true;
+            notes.push({ ok: false, text: '💡 此案無四肢動脈大出血，無須綁止血帶。' });
+          }
+          if (log.some((e) => e.action === 'lsi_pressure' && !e.needed)) {
+            notes.push({ ok: false, text: '💡 此案無胸腹部穿刺出血，無須施用加壓／胸封。' });
+          }
+        }
+
+        return { patient: p, notes, hasIssue };
+      })
+      .filter((r) => r.notes.length > 0)
       .sort((a, b) => Number(b.hasIssue) - Number(a.hasIssue));
   }, [playerRole, patients]);
 
@@ -1306,7 +1396,7 @@ export default function AfterActionReportUI({ gameStateData }) {
                 </div>
               </div>
               <div style={{ padding: '0.45rem', borderRadius: 'var(--radius-btn)', backgroundColor: 'var(--bg-surface)', textAlign: 'center' }}>
-                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>動脈止血帶(綁/漏)</div>
+                <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', fontWeight: 700 }}>止血處置(對/漏誤)</div>
                 <div className="ah-num" style={{ fontSize: '0.88rem', fontWeight: 900, color: (metrics.lsiMissedBleed || 0) === 0 ? 'var(--color-green)' : 'var(--color-red)' }}>
                   {metrics.lsiDoneBleed || 0} / {metrics.lsiMissedBleed || 0}
                 </div>
@@ -1652,6 +1742,53 @@ export default function AfterActionReportUI({ gameStateData }) {
                 </div>
               );
             })}
+          </section>
+        )}
+
+        {/* Case-by-Case Triage Officer LSI Clinical Debrief (局中完整選項零提示・賽後逐案說明!) */}
+        {playerRole === 'TRIAGE' && triageLsiReviews.length > 0 && (
+          <section className="ah-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+              <h2 style={{ fontSize: '0.92rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--accent)' }}>
+                <HeartPulse size={17} color="var(--accent)" />
+                🩺 檢傷官 LSI 救命處置逐案復盤（共 {triageLsiReviews.length} 案）
+              </h2>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 700 }}>
+                局中完整選項自主判斷 ・ 賽後檢視呼吸道／四肢止血帶／胸腹加壓適切性
+              </span>
+            </div>
+
+            {triageLsiReviews.map(({ patient: p, notes, hasIssue }) => (
+              <div
+                key={p.id}
+                style={{
+                  padding: '0.72rem',
+                  borderRadius: 'var(--radius-btn)',
+                  backgroundColor: 'var(--bg-surface)',
+                  borderLeft: `4px solid ${hasIssue ? 'var(--color-red)' : 'var(--color-green)'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.3rem'
+                }}
+              >
+                <div style={{ fontWeight: 900, fontSize: '0.83rem' }}>
+                  #{p.id} — {p.vitals.injuryPro}
+                </div>
+                {notes.map((n, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      fontSize: '0.76rem',
+                      lineHeight: 1.48,
+                      color: n.ok ? 'var(--color-green)' : 'var(--text-main)',
+                      fontWeight: 600
+                    }}
+                  >
+                    {n.text}
+                  </div>
+                ))}
+              </div>
+            ))}
           </section>
         )}
 

@@ -45,8 +45,8 @@
     "tags": ["crush", "blunt", "bleed"],
     "canDeteriorateToRed": true,
     "vitals": { "respiration": [20, 26], "crt": [1.5, 1.9], "mental": ["obedient_immobile"] },
-    "injuryPro": "骨盆擠壓疼痛無法移動（潛在腹腔內出血，需密切追蹤惡化）",
-    "injuryPublic": "骨盆被重物壓傷走不動（小心！放太久可能會內出血變嚴重）"
+    "injuryPro": "骨盆擠壓劇痛無法站立，下腹微脹壓痛",
+    "injuryPublic": "骨盆被重物壓傷走不動，下腹部脹痛"
   },
   {
     "id": "Y_BURN_MOD",
@@ -70,9 +70,10 @@
     "category": "red",
     "tags": ["all", "bleed", "crush"],
     "hasMassiveBleed": true,
+    "bleedType": "limb",
     "vitals": { "respiration": [24, 30], "crt": [2.6, 4.2], "mental": ["obedient_immobile"] },
-    "traumaSymptomPro": "右側大腿噴射狀動脈大出血",
-    "traumaSymptomPublic": "右大腿正在大量噴血！",
+    "traumaSymptomPro": "右側大腿活動性噴射出血",
+    "traumaSymptomPublic": "右大腿傷口正在大量噴血",
     "injuryPro": "右股動脈穿刺傷大量出血，膚色蒼白冷汗",
     "injuryPublic": "右大腿被刺傷大量流血，臉色蒼白冒冷汗"
   },
@@ -81,10 +82,10 @@
     "category": "red",
     "tags": ["burn", "asphyxia", "all"],
     "vitals": { "respiration": [33, 44], "crt": [1.4, 1.9], "mental": ["obedient_immobile"] },
-    "traumaSymptomPro": "嚴重呼吸窘迫・輔助呼吸肌收縮",
-    "traumaSymptomPublic": "胸口劇烈起伏、喘不過氣！",
-    "injuryPro": "吸入性嗆傷／張力性氣胸徵象，呼吸極度急促 (>30/分)",
-    "injuryPublic": "吸進濃煙或胸口重創，呼吸非常急促（每分鐘超過 30 次）"
+    "traumaSymptomPro": "輔助呼吸肌收縮、呼吸費力",
+    "traumaSymptomPublic": "胸口劇烈起伏、喘不過氣",
+    "injuryPro": "吸入性嗆傷／胸部重創，呼吸急促費力",
+    "injuryPublic": "吸進濃煙或胸口重創，呼吸非常費力"
   },
   {
     "id": "R_TBI_CONFUSED",
@@ -98,12 +99,14 @@
     "id": "R_TORSO_SHOCK",
     "category": "red",
     "tags": ["bleed", "blunt", "crush"],
-    "hasMassiveBleed": true,
+    "hasMassiveBleed": false,
+    "hasTorsoBleed": true,
+    "bleedType": "torso",
     "vitals": { "respiration": [26, 36], "crt": [2.8, 4.5], "mental": ["confused_immobile"] },
-    "traumaSymptomPro": "發現軀幹穿刺傷與休克徵象",
-    "traumaSymptomPublic": "胸腹嚴重受傷流血、快休克了！",
+    "traumaSymptomPro": "胸腹部穿刺傷持續滲血、末梢冰冷",
+    "traumaSymptomPublic": "胸腹部嚴重受傷流血、手腳冰冷",
     "injuryPro": "胸腹部穿刺傷合併出血性休克，末梢冰冷",
-    "injuryPublic": "肚子嚴重受傷流血，手腳冰冷、意識迷糊"
+    "injuryPublic": "胸腹部嚴重受傷流血，手腳冰冷、意識迷糊"
   },
   {
     "id": "R_AIRWAY_OBSTRUCTED",
@@ -111,8 +114,8 @@
     "tags": ["asphyxia", "crush", "burn", "all"],
     "airwayObstruction": true,
     "vitals": { "respiration": [0, 0], "crt": [2.2, 3.2], "mental": ["unconscious"] },
-    "injuryPro": "昏迷仰躺舌根後倒阻塞呼吸道（暢通呼吸道後可恢復微弱呼吸！）",
-    "injuryPublic": "昏倒後下巴垂下堵住呼吸（試著幫他抬下巴打開呼吸道！）"
+    "injuryPro": "昏迷仰躺於地面，下顎鬆弛、未見胸廓起伏",
+    "injuryPublic": "昏倒仰躺在地，叫喚無反應、看不見呼吸起伏"
   },
   {
     "id": "B_APNEA",
@@ -120,7 +123,7 @@
     "tags": ["all"],
     "airwayObstruction": false,
     "vitals": { "respiration": [0, 0], "crt": [0, 0], "mental": ["unconscious"] },
-    "injuryPro": "致命性多重創傷，暢通呼吸道後仍無自發呼吸與循環跡象",
-    "injuryPublic": "傷勢過重，幫他打開呼吸道後仍然完全沒有呼吸"
+    "injuryPro": "嚴重多重鈍挫創傷，昏迷無反應、未見胸廓起伏",
+    "injuryPublic": "全身嚴重重創倒地，叫喚無反應、看不見呼吸起伏"
   }
 ]

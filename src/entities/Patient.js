@@ -14,6 +14,12 @@ export default class Patient {
     const crt = this._randomDecimal(crtRange[0], crtRange[1], rng);
     const mentalRaw = mentalList[Math.floor(rng() * mentalList.length)];
 
+    const bleedType =
+      template.bleedType ||
+      (template.hasTorsoBleed ? 'torso' : template.hasMassiveBleed ? 'limb' : null);
+    const hasLimbBleed = bleedType === 'limb';
+    const hasTorsoBleed = bleedType === 'torso';
+
     this.vitals = {
       resp,
       initialResp: resp,
@@ -23,13 +29,21 @@ export default class Patient {
 
       crt,
       initialCrt: crt,
-      hasMassiveBleed: Boolean(template.hasMassiveBleed) || crt > 2.2,
+      bleedType,
+      hasLimbBleed,
+      hasTorsoBleed,
+      // Strictly TRUE only for compressible extremity arterial hemorrhage (NEVER for chest/abdomen torso wounds!)
+      hasMassiveBleed: hasLimbBleed,
       tourniquetApplied: false,
+      tourniquetAttemptedUnneeded: false,
+      tourniquetWrongSite: false,
+      pressureDressingApplied: false,
+      pressureAttemptedUnneeded: false,
 
       mentalRaw,
       initialMentalRaw: mentalRaw,
-      traumaSymptomPro: template.traumaSymptomPro || (crt > 2.0 ? '發現肢體大量出血' : null),
-      traumaSymptomPublic: template.traumaSymptomPublic || (crt > 2.0 ? '傷口正在大量流血！' : null),
+      traumaSymptomPro: template.traumaSymptomPro || null,
+      traumaSymptomPublic: template.traumaSymptomPublic || null,
       injuryPro: template.injuryPro || '外傷待評估',
       injuryPublic: template.injuryPublic || '受傷等待檢查'
     };
@@ -77,13 +91,23 @@ export default class Patient {
   }
 
   /**
-   * Apply Tourniquet for massive hemorrhage (10s TST / START LSI)
+   * Apply Tourniquet strictly for compressible extremity (limb) massive hemorrhage (NEVER for chest/abdomen!)
    */
   applyTourniquet() {
-    if (!this.vitals.hasMassiveBleed || this.vitals.tourniquetApplied) return false;
+    if (!this.vitals.hasLimbBleed || this.vitals.tourniquetApplied) return false;
     this.vitals.tourniquetApplied = true;
     // Tourniquet controls further shock progression, though initial START tag remains RED
     this.vitals.crt = Math.max(1.8, parseFloat((this.vitals.crt - 0.8).toFixed(1)));
+    return true;
+  }
+
+  /**
+   * Apply Direct Pressure / Occlusive Chest Seal for non-compressible torso/chest/abdomen bleeding
+   */
+  applyPressureDressing() {
+    if (!this.vitals.hasTorsoBleed || this.vitals.pressureDressingApplied) return false;
+    this.vitals.pressureDressingApplied = true;
+    this.vitals.crt = Math.max(2.1, parseFloat((this.vitals.crt - 0.4).toFixed(1)));
     return true;
   }
 

@@ -2433,7 +2433,8 @@ export default function Hsinchu3DStage({
           g.userData.doorR.rotation.y += (-targetAngle - g.userData.doorR.rotation.y) * Math.min(1, dt * 8);
         }
         if (g.userData.gurney) {
-          g.userData.gurney.visible = doorsOpen;
+          // Only pull out the ambulance electric gurney for non-ambulatory / stretcher loads (NEVER for walking-only minor boarding!)
+          g.userData.gurney.visible = doorsOpen && !vNode.minorOnly;
         }
 
         const isDriving =
@@ -2920,6 +2921,7 @@ export default function Hsinchu3DStage({
       }
 
       bayCoordsByVehId.set(v.id, { x: vNode.bayX, z: vNode.bayZ });
+      vNode.minorOnly = Boolean(v.carryingMinorOnly);
       if (v.departed) {
         vNode.mode = 'DEPARTED';
       } else if (v.boarding) {
@@ -2957,9 +2959,13 @@ export default function Hsinchu3DStage({
       list.forEach((p, slotIdx) => {
         activeIds.add(p.id);
         let node = patientNodes.get(p.id);
-        // ANY walking-capable casualty OR patient triaged Green MUST NEVER use a stretcher!
-        const isAmbulatory = zoneKey === 'green' || p.vitals?.mentalRaw === 'obedient_walking';
-        const desiredPose = zoneKey === 'green' ? 'sitting' : isAmbulatory ? 'standing' : 'supine';
+        // ANY walking-capable casualty OR patient triaged Green MUST NEVER use or carry a stretcher!
+        const isAmbulatory =
+          zoneKey === 'green' ||
+          p.category === 'green' ||
+          p.vitals?.mentalRaw === 'obedient_walking' ||
+          p.vitals?.initialMentalRaw === 'obedient_walking';
+        const desiredPose = isAmbulatory ? (zoneKey === 'green' ? 'sitting' : 'standing') : 'supine';
         const demographic = getPatientDemographic(p.id);
 
         // In rigged mode, ONE persistent multi-clip actor smoothly transitions LieSupine <-> Walk <-> SitIdle!
@@ -3008,7 +3014,7 @@ export default function Hsinchu3DStage({
             if (backpackMesh) backpackMesh.visible = desiredPose !== 'supine';
             carrySubGroup.add(actor.model);
 
-            if (kit.stretcher) {
+            if (kit.stretcher && !isAmbulatory) {
               stretcherMesh = cloneModel(kit.stretcher);
               stretcherMesh.visible = desiredPose === 'supine';
               carrySubGroup.add(stretcherMesh);
@@ -3125,7 +3131,7 @@ export default function Hsinchu3DStage({
         node.sheetGroup.visible = Boolean(p.coveredBlack);
 
         // Role-Specific 3D Clinical Cue Rings
-        // NOTE: In TREATMENT mode, NO diagnostic hint rings — only show active treating ALS/BLS EMT ring!
+        // NOTE: In BOTH TREATMENT and TRIAGE modes, ZERO diagnostic/LSI hint rings — officers must assess vitals clinically!
         if (node.clinicalRingMesh) {
           const activeTreatingEmt = emts.find((e) => e.patientId === p.id);
           if (role === 'TREATMENT') {
@@ -3135,15 +3141,15 @@ export default function Hsinchu3DStage({
             } else {
               node.clinicalRingMesh.visible = false;
             }
-          } else if (p.vitals?.hasMassiveBleed && !p.vitals?.tourniquetApplied && p.hp > 0 && p.status !== 'black') {
-            node.clinicalRingMesh.visible = true;
-            node.clinicalRingMesh.material.color.setHex(0xef4444); // Crimson arterial bleed!
-          } else if (role === 'TRIAGE' && (p.vitals?.resp === 0 || p.vitals?.initialApnea) && !p.vitals?.airwayOpened && p.status === 'unknown') {
-            node.clinicalRingMesh.visible = true;
-            node.clinicalRingMesh.material.color.setHex(0x06b6d4); // Cyan airway obstruction check!
-          } else if (role === 'TRIAGE' && p.hasDeteriorated && p.status === 'yellow') {
-            node.clinicalRingMesh.visible = true;
-            node.clinicalRingMesh.material.color.setHex(0xf59e0b); // Amber shock deterioration!
+          } else if (role === 'TRIAGE') {
+            node.clinicalRingMesh.visible = false;
+          } else if ((p.vitals?.hasLimbBleed && !p.vitals?.tourniquetApplied) || (p.vitals?.hasTorsoBleed && !p.vitals?.pressureDressingApplied)) {
+            if (p.hp > 0 && p.status !== 'black') {
+              node.clinicalRingMesh.visible = true;
+              node.clinicalRingMesh.material.color.setHex(0xef4444);
+            } else {
+              node.clinicalRingMesh.visible = false;
+            }
           } else {
             node.clinicalRingMesh.visible = false;
           }

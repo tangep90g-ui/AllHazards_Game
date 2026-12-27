@@ -122,7 +122,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
     if (idx === 0) {
       const canWalk = v.mentalRaw === 'obedient_walking';
       return {
-        value: canWalk ? '可自行行走 → 綠區' : '無法行走',
+        value: canWalk ? '可自行行走' : '無法行走',
         isAlert: !canWalk
       };
     }
@@ -130,14 +130,14 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
       const noResp = v.resp === 0;
       const fastResp = v.resp > 30;
       return {
-        value: noResp ? '無呼吸 (先開呼吸道!)' : `${v.resp} 次/分${fastResp ? ' (>30 危急)' : ' (正常)'}`,
+        value: noResp ? '呼吸 0 次/分（無自發呼吸）' : `呼吸 ${v.resp} 次/分`,
         isAlert: noResp || fastResp
       };
     }
     if (idx === 2) {
       const badCrt = v.crt === 0 || v.crt > 2.0 || v.initialCrt > 2.0;
       return {
-        value: v.crt === 0 ? '無脈搏灌流' : `CRT ${v.crt} 秒${badCrt ? ' (>2s 休克)' : ' (正常)'}`,
+        value: v.crt === 0 ? '無脈搏灌流' : `CRT ${v.crt} 秒`,
         isAlert: badCrt
       };
     }
@@ -145,10 +145,10 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
     return {
       value:
         v.mentalRaw === 'unconscious'
-          ? '昏迷無反應 → 紅區'
+          ? '昏迷無反應'
           : v.mentalRaw === 'confused_immobile'
-            ? '意識混亂 → 紅區'
-            : '清醒可遵從 → 黃區',
+            ? '意識混亂・無法遵從指令'
+            : '意識清醒・可遵從指令',
       isAlert: badMental
     };
   };
@@ -310,69 +310,29 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
         })}
       </div>
 
-      {/* Row 3: Live Vital Readout + Inline LSI / Next-Step Buttons (Zero Scroll!) */}
+      {/* Row 3: Live Objective Vital Readout + Unfiltered Full LSI Intervention Kit (Zero Hints!) */}
       <div
         style={{
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.4rem',
-          padding: '0.38rem 0.55rem',
+          flexDirection: 'column',
+          gap: '0.32rem',
+          padding: '0.38rem 0.52rem',
           borderRadius: 'var(--radius-btn)',
           backgroundColor: 'rgba(0,0,0,0.28)',
           border: '1px solid var(--hud-border)'
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
           <span
             className="ah-num"
             style={{
-              fontSize: '0.94rem',
+              fontSize: '0.9rem',
               fontWeight: 900,
-              color: readout.isAlert ? '#fca5a5' : '#86efac'
+              color: 'var(--hud-text)'
             }}
           >
             {readout.value}
           </span>
-          {(sel.vitals.traumaSymptomPro || sel.vitals.hasMassiveBleed) && (
-            <span style={{ fontSize: '0.66rem', fontWeight: 700, color: sel.vitals.tourniquetApplied ? '#86efac' : '#fde047' }}>
-              {sel.vitals.tourniquetApplied ? copy.triage.lsiTourniquetDone : `⚠️ ${sel.vitals.traumaSymptomPro}`}
-            </span>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
-          {(sel.vitals.resp === 0 || sel.vitals.initialApnea) && !sel.vitals.airwayOpened && (
-            <button
-              type="button"
-              onClick={() => gameState.performPatientLSI(sel.id, 'airway')}
-              className="ah-btn"
-              style={{
-                padding: '0.34rem 0.52rem',
-                backgroundColor: '#dc2626',
-                color: '#ffffff',
-                fontSize: '0.7rem'
-              }}
-            >
-              {copy.triage.lsiAirwayBtn}
-            </button>
-          )}
-
-          {sel.vitals.hasMassiveBleed && !sel.vitals.tourniquetApplied && (
-            <button
-              type="button"
-              onClick={() => gameState.performPatientLSI(sel.id, 'tourniquet')}
-              className="ah-btn"
-              style={{
-                padding: '0.34rem 0.52rem',
-                backgroundColor: '#ea580c',
-                color: '#ffffff',
-                fontSize: '0.7rem'
-              }}
-            >
-              {copy.triage.lsiTourniquetBtn}
-            </button>
-          )}
 
           {stepIdx < 3 && (
             <button
@@ -380,17 +340,56 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
               onClick={() => setStepIdx(stepIdx + 1)}
               className="ah-btn"
               style={{
-                padding: '0.32rem 0.48rem',
+                padding: '0.26rem 0.46rem',
                 backgroundColor: 'rgba(255,255,255,0.1)',
                 color: 'var(--accent)',
                 border: '1px solid var(--hud-border)',
-                fontSize: '0.7rem'
+                fontSize: '0.68rem',
+                flexShrink: 0
               }}
             >
               <span>下一步</span>
               <ChevronRight size={13} />
             </button>
           )}
+        </div>
+
+        {/* All 3 LSI Options Always Available Neutrally — Officer Must Decide Clinically */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.26rem' }}>
+          {[
+            {
+              key: 'airway',
+              label: '暢通呼吸道',
+              done: Boolean(sel.vitals.airwayOpened)
+            },
+            {
+              key: 'tourniquet',
+              label: '四肢止血帶',
+              done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded)
+            },
+            {
+              key: 'pressure',
+              label: '加壓／胸封',
+              done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded)
+            }
+          ].map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              disabled={opt.done}
+              onClick={() => gameState.performPatientLSI(sel.id, opt.key)}
+              className="ah-btn"
+              style={{
+                padding: '0.28rem 0.2rem',
+                backgroundColor: opt.done ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.11)',
+                color: opt.done ? 'var(--hud-text-dim)' : 'var(--hud-text)',
+                border: '1px solid var(--hud-border)',
+                fontSize: '0.67rem'
+              }}
+            >
+              {opt.done ? `✓ ${opt.label}` : opt.label}
+            </button>
+          ))}
         </div>
       </div>
 

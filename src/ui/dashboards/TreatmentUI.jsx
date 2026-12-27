@@ -208,7 +208,7 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
             className="ah-btn"
             style={{
               minHeight: '38px',
-              padding: '0 0.46rem',
+              padding: '0 0.44rem',
               backgroundColor:
                 sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded
                   ? 'rgba(255,255,255,0.05)'
@@ -218,10 +218,33 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
                   ? 'var(--hud-text-dim)'
                   : 'var(--hud-text)',
               border: '1px solid var(--hud-border)',
-              fontSize: '0.68rem'
+              fontSize: '0.67rem'
             }}
           >
-            {sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded ? '✓止血帶' : '止血帶'}
+            {sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded ? '✓四肢止血帶' : '四肢止血帶'}
+          </button>
+
+          <button
+            type="button"
+            disabled={sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded}
+            onClick={() => gameState.performPatientLSI(sel.id, 'pressure')}
+            className="ah-btn"
+            style={{
+              minHeight: '38px',
+              padding: '0 0.44rem',
+              backgroundColor:
+                sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded
+                  ? 'rgba(255,255,255,0.05)'
+                  : 'rgba(255,255,255,0.1)',
+              color:
+                sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded
+                  ? 'var(--hud-text-dim)'
+                  : 'var(--hud-text)',
+              border: '1px solid var(--hud-border)',
+              fontSize: '0.67rem'
+            }}
+          >
+            {sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded ? '✓加壓／胸封' : '加壓／胸封'}
           </button>
 
           <button

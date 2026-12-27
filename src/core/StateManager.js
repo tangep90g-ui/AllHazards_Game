@@ -1199,7 +1199,9 @@ class StateManager {
 
       if (p.isStabilized || p.trueTriageStatus === 'green') return;
 
-      const bleedFactor = p.vitals.hasMassiveBleed && !p.vitals.tourniquetApplied ? 1.4 : 0.72;
+      const unaddressedLimbBleed = p.vitals.hasLimbBleed && !p.vitals.tourniquetApplied;
+      const unaddressedTorsoBleed = p.vitals.hasTorsoBleed && !p.vitals.pressureDressingApplied;
+      const bleedFactor = unaddressedLimbBleed || unaddressedTorsoBleed ? 1.4 : 0.72;
       const misTriagedFactor = p.status !== 'unknown' && p.status !== p.trueTriageStatus ? 1.35 : 1.0;
       const hazardExposureFactor = treatmentInHazard && p.status !== 'unknown' ? 1.45 : 1.0;
       // Coupled "車走人也走" penalty: uncared patients on mats decay 2.1x faster!
@@ -1307,8 +1309,10 @@ class StateManager {
 
           if (candidates.length > 0) {
             const target = candidates[0];
-            if (target.vitals.hasMassiveBleed && !target.vitals.tourniquetApplied && role !== 'TRIAGE') {
+            if (target.vitals.hasLimbBleed && !target.vitals.tourniquetApplied && role !== 'TRIAGE') {
               target.applyTourniquet();
+            } else if (target.vitals.hasTorsoBleed && !target.vitals.pressureDressingApplied && role !== 'TRIAGE') {
+              target.applyPressureDressing();
             }
             this.assignBestAvailableEmt(target.id);
           }
@@ -1815,23 +1819,54 @@ class StateManager {
     }
 
     if (lsiType === 'tourniquet') {
-      const needed = Boolean(p.vitals.hasMassiveBleed);
+      const needed = Boolean(p.vitals.hasLimbBleed);
+      const wrongSiteTorso = Boolean(p.vitals.hasTorsoBleed);
       if (needed) {
         const applied = p.applyTourniquet();
         if (applied) {
           this.state.metrics.lsiPerformed += 1;
           this.state.metrics.lsiDoneBleed += 1;
-          p.treatmentLog.push({ action: 'lsi_tourniquet', time: this._formatElapsedTimestamp(), needed: true });
+          p.treatmentLog.push({ action: 'lsi_tourniquet', time: this._formatElapsedTimestamp(), needed: true, wrongSite: false });
           this.state.score += 80;
           this.emitUpdate();
         }
         return { type: 'tourniquet', applied };
       } else if (!p.vitals.tourniquetAttemptedUnneeded) {
         p.vitals.tourniquetAttemptedUnneeded = true;
-        p.treatmentLog.push({ action: 'lsi_tourniquet', time: this._formatElapsedTimestamp(), needed: false });
+        if (wrongSiteTorso) {
+          p.vitals.tourniquetWrongSite = true;
+          this.state.metrics.lsiMissedBleed += 1;
+          this.state.score -= 50;
+        }
+        p.treatmentLog.push({
+          action: 'lsi_tourniquet',
+          time: this._formatElapsedTimestamp(),
+          needed: false,
+          wrongSite: wrongSiteTorso
+        });
         this.emitUpdate();
       }
-      return { type: 'tourniquet', applied: false };
+      return { type: 'tourniquet', applied: false, wrongSite: wrongSiteTorso };
+    }
+
+    if (lsiType === 'pressure') {
+      const needed = Boolean(p.vitals.hasTorsoBleed);
+      if (needed) {
+        const applied = p.applyPressureDressing();
+        if (applied) {
+          this.state.metrics.lsiPerformed += 1;
+          this.state.metrics.lsiDoneBleed += 1;
+          p.treatmentLog.push({ action: 'lsi_pressure', time: this._formatElapsedTimestamp(), needed: true });
+          this.state.score += 80;
+          this.emitUpdate();
+        }
+        return { type: 'pressure', applied };
+      } else if (!p.vitals.pressureAttemptedUnneeded) {
+        p.vitals.pressureAttemptedUnneeded = true;
+        p.treatmentLog.push({ action: 'lsi_pressure', time: this._formatElapsedTimestamp(), needed: false });
+        this.emitUpdate();
+      }
+      return { type: 'pressure', applied: false };
     }
     return null;
   }
@@ -1853,9 +1888,14 @@ class StateManager {
         lsiOmissionReason = p.vitals.airwayObstruction
           ? '無呼吸未先「暢通呼吸道」，險將可救活的舌根阻塞紅傷誤判黑牌！'
           : '無呼吸傷患依 START 原則須先執行「暢通呼吸道」確認無自發呼吸才可判黑！';
-      } else if (p.vitals.hasMassiveBleed && !p.vitals.tourniquetApplied) {
+      } else if (p.vitals.hasLimbBleed && !p.vitals.tourniquetApplied) {
         this.state.metrics.lsiMissedBleed += 1;
-        lsiOmissionReason = '動脈大出血未先「綁止血帶」即貼牌，傷患將持續失血惡化！';
+        lsiOmissionReason = '四肢動脈大出血未先「四肢止血帶」即貼牌，傷患將持續失血惡化！';
+      } else if (p.vitals.hasTorsoBleed && !p.vitals.pressureDressingApplied) {
+        this.state.metrics.lsiMissedBleed += 1;
+        lsiOmissionReason = p.vitals.tourniquetWrongSite
+          ? '胸腹部出血不可使用止血帶，應採「加壓止血／胸封」處置！'
+          : '胸腹部出血未先執行「加壓止血／胸封」即貼牌，傷患持續出血休克！';
       }
     }
 
