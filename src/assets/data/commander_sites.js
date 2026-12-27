@@ -692,84 +692,88 @@ export function computeCommanderInterference(site, placements = {}, windFromDeg 
 }
 
 /**
- * Map Commander's Stage-1/Stage-2 macro-map (x%, y%) placements into real Stage-2 3D coordinates
- * so ICP Fire Command SUV, 4-Mat Treatment Cluster, Yellow Decon Tent, and Ambulance Staging Bays
- * physically reflect the Commander's spatial decisions!
+ * Map Commander's Stage-1/Stage-2 macro-map (x%, y%) placements into clean, zero-clipping
+ * Slot-Aligned Close-Up 3D Inspection coordinates (Plan 3 Stage 2 Close-Up Diorama).
+ *
+ * Normal placements snap cleanly into authentic roadside/curb slots matching the Commander's
+ * relative quadrant & topology (NEVER clipping crosswalks, storefronts, or mats!).
+ * Real interference mistakes (overlap / reverse-flow) intentionally surface visually!
  */
 export function computeCommander3DStageLayout(site, placements = {}, interference = null) {
   const hx = site?.hazard?.x ?? 50;
   const hy = site?.hazard?.y ?? 44;
   const { icp, decon, treatment, staging } = placements || {};
 
-  // 1. Treatment 4-Mat Cluster offset (default { x: 0, z: 0 }, centered around x=0, z=1.2)
+  // 1. Treatment 4-Mat Cluster: snap cleanly into 3 tidy lane columns (-2.2 / 0 / +2.2) & depth (-1.0 / 0 / +1.0)
   let matsOffset = { x: 0, z: 0 };
   if (treatment) {
-    const dx = clampNum((treatment.x - hx) / 42, -1, 1);
-    const dist = Math.hypot(treatment.x - hx, treatment.y - hy);
-    const distNorm = clampNum(dist / 50, 0.12, 1.0);
-    matsOffset = {
-      x: Math.round(clampNum(dx * 5.2, -5.2, 5.2) * 10) / 10,
-      // Closer to hazard -> moves North (-Z toward debris/smoke); farther -> moves South (+Z)
-      z: Math.round(clampNum((distNorm - 0.52) * 5.0, -2.8, 2.2) * 10) / 10
-    };
+    const dx = treatment.x - hx;
+    const dist = Math.hypot(dx, treatment.y - hy);
+    const colSlot = dx < -10 ? -2.2 : dx > 10 ? 2.2 : 0;
+    const rowSlot = dist < (site?.hotRadiusPct ?? 16) + 8 ? -1.0 : dist > 36 ? 1.0 : 0;
+    matsOffset = { x: colSlot, z: rowSlot };
   }
 
-  // 2. Ambulance Staging Bays X-shift & Z-depth (crowds toward mats if treatStageOverlap!)
+  // 2. Ambulance Staging Bays: clean curb lane shift (-2.0 / 0 / +2.0); crowd bayZ ONLY if treatStageOverlap!
   let stagingShiftX = 0;
   let stagingBayZ = 10.4;
   if (staging) {
-    const dxS = clampNum((staging.x - hx) / 42, -1, 1);
-    stagingShiftX = Math.round(clampNum(dxS * 3.8, -3.8, 3.8) * 10) / 10;
+    const dxS = staging.x - hx;
+    stagingShiftX = dxS < -12 ? -2.0 : dxS > 12 ? 2.0 : 0;
     if (interference?.treatStageOverlap) {
-      stagingBayZ = Math.round(clampNum(8.2 + matsOffset.z * 0.45, 7.6, 9.2) * 10) / 10;
+      stagingBayZ = 8.4; // Visually cramped against south edge of mats!
     }
   }
 
-  // 3. ICP Fire Command SUV position
+  // 3. ICP Fire Command SUV: snap into 1 of 4 crisp roadside cold slots matching Commander's quadrant!
+  //    (West-Mid, East-Mid, West-South, East-South) — NEVER blocks crosswalks or mats!
   let icpPos = { x: -12.6, z: -2.0, rotY: 0.22 };
   const icpVisible = Boolean(icp);
   if (icp) {
-    const dxI = clampNum((icp.x - hx) / 42, -1, 1);
-    const distI = Math.hypot(icp.x - hx, icp.y - hy);
-    const distNormI = clampNum(distI / 50, 0.14, 1.0);
-    let ix = clampNum(dxI * 14.2, -15.2, 15.2);
-    let iz = clampNum(-6.2 + distNormI * 11.8, -6.4, 6.8);
+    const dxI = icp.x - hx;
+    const dyI = icp.y - hy;
+    const isEast = dxI > 4;
+    const isSouth = dyI > 14;
 
     if (interference?.icpTreatOverlap) {
-      // Visually show ICP crowding the edge of the treatment mats!
-      ix = clampNum(matsOffset.x + (ix >= matsOffset.x ? 5.2 : -5.2), -14.8, 14.8);
-      iz = clampNum(matsOffset.z + 0.6, -5.0, 6.2);
+      // Visually crowd the edge of the treatment mats when Commander overlapped ICP & Treatment!
+      icpPos = {
+        x: Math.round((matsOffset.x + (isEast ? 6.6 : -6.6)) * 10) / 10,
+        z: Math.round((matsOffset.z + 1.2) * 10) / 10,
+        rotY: isEast ? -0.35 : 0.35
+      };
+    } else if (!isEast && !isSouth) {
+      icpPos = { x: -12.6, z: -2.2, rotY: 0.22 }; // West Cold Roadside Slot
+    } else if (isEast && !isSouth) {
+      icpPos = { x: 12.6, z: -2.2, rotY: -0.22 }; // East Cold Roadside Slot
+    } else if (!isEast && isSouth) {
+      icpPos = { x: -13.4, z: 5.2, rotY: 0.32 }; // South-West Cold Curb Slot
     } else {
-      // Keep clean clearance from the 4-mat rectangle (approx matsOffset.x ± 7.6, matsOffset.z - 4.4 .. +6.8)
-      if (Math.abs(ix - matsOffset.x) < 8.4 && iz > matsOffset.z - 4.8 && iz < matsOffset.z + 6.8) {
-        ix = ix >= matsOffset.x ? Math.min(15.2, matsOffset.x + 9.2) : Math.max(-15.2, matsOffset.x - 9.2);
-      }
+      icpPos = { x: 13.4, z: 5.2, rotY: -0.32 }; // South-East Cold Curb Slot
     }
-    const rotY = ix < 0 ? 0.28 : -0.28;
-    icpPos = { x: Math.round(ix * 10) / 10, z: Math.round(iz * 10) / 10, rotY };
   }
 
-  // 4. Yellow Inflatable Decon Tent position (visible whenever placed!)
-  let deconPos = { x: 8.8, z: -5.2, rotY: 0 };
+  // 4. Yellow Inflatable Decon Corridor Tent: clean North buffer slot Left/Right between Hot Zone & Mats
+  //    (or behind Mats if Commander triggered Decon Reverse Flow!)
+  let deconPos = { x: 7.4, z: -5.6, rotY: -0.14 };
   const deconVisible = Boolean(decon);
   if (decon) {
-    const dxD = clampNum((decon.x - hx) / 42, -1, 1);
-    const distD = Math.hypot(decon.x - hx, decon.y - hy);
-    const distNormD = clampNum(distD / 50, 0.14, 1.0);
-    let dcx = clampNum(dxD * 12.2, -13.2, 13.2);
-    let dcz = clampNum(-7.4 + distNormD * 11.2, -7.2, 6.2);
+    const dxD = decon.x - hx;
+    const isEastD = dxD >= 0;
     if (interference?.deconReverseFlow) {
-      // Visually sit BEHIND (South of) the treatment mats to show reverse flow!
-      dcz = clampNum(matsOffset.z + 6.0, 4.0, 7.6);
-    } else if (Math.abs(dcx - matsOffset.x) < 7.8 && dcz > matsOffset.z - 4.2 && dcz < matsOffset.z + 6.2) {
-      // Sit cleanly in front (North) of mats as proper Hot->Decon->Treatment corridor!
-      dcz = clampNum(matsOffset.z - 5.2, -7.2, -3.5);
+      deconPos = {
+        x: Math.round((matsOffset.x + (isEastD ? 6.4 : -6.4)) * 10) / 10,
+        z: 6.4, // Clearly behind Treatment Mats (reverse flow!)
+        rotY: isEastD ? -0.18 : 0.18
+      };
+    } else {
+      // Clean North corridor slot between Hot Zone (-9.6) and Treatment Mats (0..+4)
+      deconPos = {
+        x: isEastD ? 7.4 : -7.4,
+        z: -5.6,
+        rotY: isEastD ? -0.14 : 0.14
+      };
     }
-    deconPos = {
-      x: Math.round(dcx * 10) / 10,
-      z: Math.round(dcz * 10) / 10,
-      rotY: dcx < 0 ? 0.16 : -0.16
-    };
   }
 
   return {

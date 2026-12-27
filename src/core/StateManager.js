@@ -690,10 +690,13 @@ class StateManager {
     const evalRec = evaluateMacroPlacement(site, facilityKey, pt, cmd.currentWindDeg, cmd.weatherPreset);
     const wasPlaced = Boolean(cmd.placements[facilityKey]);
 
-    cmd.placements[facilityKey] = {
-      ...evalRec,
-      placedPhase: cmd.phase,
-      relocated: wasPlaced && cmd.phase === 'OPS'
+    cmd.placements = {
+      ...cmd.placements,
+      [facilityKey]: {
+        ...evalRec,
+        placedPhase: cmd.phase,
+        relocated: wasPlaced && cmd.phase === 'OPS'
+      }
     };
 
     if (!cmd.actionOrder.includes(facilityKey)) {
@@ -807,8 +810,10 @@ class StateManager {
     const site = getCommanderSiteConfig(this.state.currentScenario?.id);
     const diffCfg = DIFFICULTY_CONFIG[this.state.difficulty] || DIFFICULTY_CONFIG.combat;
 
+    // Plan 3 Seamless Transition: Stay directly on the 3D Macro District Sandtable & zoom smoothly into live ops!
+    // Commander can tap "👁️ 近景 3D 巡檢" (or any 3D station) anytime to inspect the close-up diorama!
     cmd.phase = 'OPS';
-    cmd.macroMapOpen = false; // Smoothly enter Meso 3D Live Operations!
+    cmd.macroMapOpen = true;
     cmd.actionOrder.push('launch_rescue');
 
     // Audit Stage-1 Critical Fails cleanly on launch (real consequences, zero lecturing popups!)
@@ -937,14 +942,16 @@ class StateManager {
         cmd.windShifted = true;
         cmd.currentWindDeg = cmd.weatherPreset.phase2WindFromDeg;
         const site = getCommanderSiteConfig(this.state.currentScenario?.id);
-        // Re-evaluate all existing station placements against the NEW wind direction!
+        // Re-evaluate all existing station placements immutably against the NEW wind direction!
+        const nextPlacements = { ...cmd.placements };
         ['icp', 'decon', 'treatment', 'staging'].forEach((fk) => {
-          const prev = cmd.placements[fk];
+          const prev = nextPlacements[fk];
           if (prev) {
             const nextEval = evaluateMacroPlacement(site, fk, prev, cmd.currentWindDeg, cmd.weatherPreset);
-            cmd.placements[fk] = { ...prev, ...nextEval };
+            nextPlacements[fk] = { ...prev, ...nextEval };
           }
         });
+        cmd.placements = nextPlacements;
         this._recalcCommanderSpatialState();
         const threatened =
           (cmd.placements.icp && cmd.placements.icp.danger) ||
@@ -2477,7 +2484,16 @@ class StateManager {
   }
 
   getState() {
-    return { ...this.state };
+    return {
+      ...this.state,
+      commander: this.state.commander
+        ? {
+            ...this.state.commander,
+            placements: { ...(this.state.commander.placements || {}) },
+            crisisMarkers: [...(this.state.commander.crisisMarkers || [])]
+          }
+        : null
+    };
   }
 
   emitUpdate() {

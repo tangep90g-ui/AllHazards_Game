@@ -30,6 +30,7 @@ import TransportUI from './TransportUI';
 import TreatmentUI from './TreatmentUI';
 import Hsinchu3DStage from '../components/Hsinchu3DStage';
 import CommanderMacroMap from '../components/CommanderMacroMap';
+import CommanderMiniMapPiP from '../components/CommanderMiniMapPiP';
 import MethaneReportModal from '../components/MethaneReportModal';
 import GameManualModal from '../components/GameManualModal';
 
@@ -237,16 +238,16 @@ function CommanderControlsDock({
           <MapIcon size={12} />
           <span>
             {macroOpen
-              ? '返回3D實戰'
+              ? '👁️ 近景巡檢'
               : pendingCrisis
                 ? `📍待指定:${pendingCrisis.label}`
                 : interIssues.length > 0
-                  ? `⚠️動線干涉(${interIssues.length})・遷站`
+                  ? `⚠️動線干涉(${interIssues.length})・回沙盤`
                   : commander.windShifted
-                    ? '⚠️風向突變・遷站'
+                    ? '⚠️風向突變・回沙盤'
                     : (commander.crisisMarkers || []).length > 0
-                      ? `巨觀圖(${commander.crisisMarkers.length}標示)`
-                      : '巨觀圖/遷站'}
+                      ? `🗺️巨觀沙盤(${commander.crisisMarkers.length})`
+                      : '🗺️回巨觀沙盤'}
           </span>
         </button>
 
@@ -533,20 +534,29 @@ export default function CommandCenterUI() {
             rightControlsTop={eventBanner ? 156 : 104}
           />
         ) : (
-          <Hsinchu3DStage
-            gameStateData={gameStateData}
-            selectedPatientId={selectedPatientId}
-            onPatientSelect={(pid) => {
-              setSelectedPatientId(pid);
-              setPanelOpen(true);
-            }}
-            onMegaphoneClick={
-              playerRole === 'TRIAGE' || playerRole === 'COMMANDER'
-                ? () => gameState.processActionChecklist('action_megaphone')
-                : null
-            }
-            rightControlsTop={eventBanner ? 156 : 104}
-          />
+          <>
+            <Hsinchu3DStage
+              gameStateData={gameStateData}
+              selectedPatientId={selectedPatientId}
+              onPatientSelect={(pid) => {
+                setSelectedPatientId(pid);
+                setPanelOpen(true);
+              }}
+              onMegaphoneClick={
+                playerRole === 'TRIAGE' || playerRole === 'COMMANDER'
+                  ? () => gameState.processActionChecklist('action_megaphone')
+                  : null
+              }
+              rightControlsTop={eventBanner ? 156 : 104}
+            />
+            {playerRole === 'COMMANDER' && cmd.phase === 'OPS' && (
+              <CommanderMiniMapPiP
+                gameStateData={gameStateData}
+                onReturnToMacro={() => gameState.toggleCommanderMacroMap(true)}
+                topOffset={eventBanner ? 156 : 104}
+              />
+            )}
+          </>
         )}
       </div>
 
