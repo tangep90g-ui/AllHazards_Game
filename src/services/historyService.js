@@ -240,6 +240,8 @@ export const HistoryService = {
       const order = cmd.actionOrder || [];
       const criticalFails = cmd.criticalFails || [];
       const isHazmat = (state.currentScenario?.id || '') === 'scenario_chemical';
+      const spatialInterference = cmd.interference?.issues || [];
+      const spatialPen = Math.min(28, cmd.interference?.penaltyScore || 0);
 
       // Check CSCATTT sequence: ICP & METHANE ideally before launch_rescue
       const launchIdx = order.indexOf('launch_rescue');
@@ -255,6 +257,7 @@ export const HistoryService = {
       if (isHazmat) {
         cmdScore += placements.decon && !placements.decon.danger ? 12 : -18;
       }
+      cmdScore -= Math.round(spatialPen * 0.7);
       dimTriage = clamp(cmdScore, 10, 100);
 
       // 2. Operations & Bottleneck Balancing (dimTreatment)
@@ -262,7 +265,7 @@ export const HistoryService = {
       const balanceRatio = (metrics.balancedSec || 0) / totalSampleSec;
       const adjustBonus = Math.min(12, (metrics.staffAdjustCount || 0) * 3);
       const relocBonus = Math.min(12, (cmd.relocationCount || 0) * 8);
-      dimTreatment = clamp(balanceRatio * 84 + adjustBonus + relocBonus, 15, 100);
+      dimTreatment = clamp(balanceRatio * 84 + adjustBonus + relocBonus - Math.round(spatialPen * 0.45), 15, 100);
 
       // 3. Safety & Crisis Leadership (dimEvacuation)
       const safeC = metrics.crisesSafeChoices || 0;
@@ -387,6 +390,11 @@ export const HistoryService = {
           coaching.push(`${cf.code} ${cf.title}：${cf.desc}${cf.mitigated ? '（✓ 已於階段 2 補救）' : ''}`);
         });
       }
+      if (spatialInterference.length > 0) {
+        spatialInterference.slice(0, 2).forEach((iss) => {
+          coaching.push(`空間干涉【${iss.title}】：${iss.detail}`);
+        });
+      }
       if ((metrics.bottleneckSec || 0) >= 20) {
         coaching.push(`現場出現 ${metrics.bottleneckSec} 秒單區瓶頸塞車，須隨現場積壓動態重配檢傷／處置／後送人力。`);
       }
@@ -418,6 +426,7 @@ export const HistoryService = {
         criticalFailLocked,
         cscatttItems,
         ccioScores,
+        spatialInterference,
         accuracyPct: Math.round(rawAcc),
         undertriagedCount: undertriaged,
         overtriagedCount: overtriaged,

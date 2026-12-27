@@ -8,7 +8,9 @@ import scenarios from '../assets/data/scenarios.json';
 import {
   getCommanderSiteConfig,
   evaluateMacroPlacement,
-  getWindCompassLabel
+  getWindCompassLabel,
+  computeCommanderInterference,
+  computeCommander3DStageLayout
 } from '../assets/data/commander_sites';
 
 function hashSeed(str) {
@@ -299,8 +301,11 @@ class StateManager {
         },
         actionOrder: [],
         relocationCount: 0,
-        crisisMarkers: [], // [{ id, crisisId, label, sub, icon, safe, x, y, radiusPct, time }]
-        criticalFails: [] // [{ code, title, desc, time, mitigated }]
+        pendingCrisisDeployment: null, // { crisisId, crisisName, icon, label, sub, radiusPct, rule, hint, time }
+        crisisMarkers: [], // [{ id, crisisId, label, sub, icon, safe, x, y, radiusPct, time, reason }]
+        criticalFails: [], // [{ code, title, desc, time, mitigated }]
+        interference: computeCommanderInterference(siteCfg, {}, chosenPreset.windFromDeg, chosenPreset),
+        stage3DLayout: computeCommander3DStageLayout(siteCfg, {}, null)
       },
       score: 0,
       combo: 0,
@@ -656,6 +661,15 @@ class StateManager {
     if (existing) existing.mitigated = true;
   }
 
+  _recalcCommanderSpatialState() {
+    const cmd = this.state.commander;
+    if (!cmd) return;
+    const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+    const inter = computeCommanderInterference(site, cmd.placements, cmd.currentWindDeg, cmd.weatherPreset);
+    cmd.interference = inter;
+    cmd.stage3DLayout = computeCommander3DStageLayout(site, cmd.placements, inter);
+  }
+
   toggleCommanderMacroMap(forceOpen = null) {
     if (!this.state.commander) return;
     if (this.state.commander.phase === 'SETUP') {
@@ -738,6 +752,7 @@ class StateManager {
       this.state.score += evalRec.optimal ? 160 : evalRec.danger ? -40 : 80;
     }
 
+    this._recalcCommanderSpatialState();
     this.emitUpdate();
   }
 
@@ -820,6 +835,11 @@ class StateManager {
         '化災未設除污站即動員',
         '竹科化災未於安全區設立除污站（Decon）即帶出傷患，導致處置區與先遣救護車二次化學污染停擺 20 秒！'
       );
+    }
+
+    this._recalcCommanderSpatialState();
+    if (site.requiresDecon && cmd.interference?.deconReverseFlow && cmd.deconContaminationSec < 15) {
+      cmd.deconContaminationSec = 15;
     }
 
     // If hospital 333 was NOT activated in METHANE, hospitals start with tighter baseline red capacity!
@@ -925,6 +945,7 @@ class StateManager {
             cmd.placements[fk] = { ...prev, ...nextEval };
           }
         });
+        this._recalcCommanderSpatialState();
         const threatened =
           (cmd.placements.icp && cmd.placements.icp.danger) ||
           (cmd.placements.treatment && cmd.placements.treatment.danger);
@@ -1130,13 +1151,9 @@ class StateManager {
       : this.state.tacticalAssets.some((a) => a.type === 'action_setup_treatment');
     const treatmentInHazard = Boolean(cmdOps?.placements?.treatment?.danger);
     const deconHalted = Boolean(cmdOps && cmdOps.deconContaminationSec > 0);
-    const treatmentZoneBonus = deconHalted
-      ? 0.25
-      : treatmentInHazard
-        ? 0.5
-        : hasOptimalTreatment
-          ? 1.25
-          : 1.0;
+    const spatialTreatMult = cmdOps?.interference?.treatRateMult ?? 1.0;
+    const treatmentZoneBonus =
+      (deconHalted ? 0.25 : treatmentInHazard ? 0.5 : hasOptimalTreatment ? 1.25 : 1.0) * spatialTreatMult;
 
     this.state.patients.forEach((p) => {
       if (p.transported || p.hp <= 0) return;
@@ -1241,12 +1258,14 @@ class StateManager {
       : this.state.tacticalAssets.some((a) => a.type === 'action_icp');
     const noCommandPenalty = cmdOps && !cmdOps.placements.icp && !cmdOps.placements.treatment ? 0.65 : 1.0;
     const deconPenalty = cmdOps && cmdOps.deconContaminationSec > 0 ? 0.35 : 1.0;
+    const carryMult = cmdOps?.interference?.carryRateMult ?? 1.0;
+    const transportInterMult = cmdOps?.interference?.transportRateMult ?? 1.0;
     const icpBoost = (hasIcp ? 1.25 : 1.0) * noCommandPenalty * deconPenalty;
 
     if (role !== 'TRIAGE' && this.state.triagePauseSec <= 0) {
       const teams = role === 'COMMANDER' ? alloc.triage : 2;
       if (teams > 0) {
-        this.aiCounters.triage += teams * icpBoost;
+        this.aiCounters.triage += teams * icpBoost * carryMult;
         if (this.aiCounters.triage >= 8) {
           this.aiCounters.triage = 0;
           const target = this.state.patients.find((p) => !p.transported && p.status === 'unknown');
@@ -1301,7 +1320,7 @@ class StateManager {
       const teams = role === 'COMMANDER' ? alloc.transport : 2;
       if (teams > 0) {
         const threshold = role === 'TREATMENT' ? 5 : 9;
-        this.aiCounters.transport += teams * icpBoost;
+        this.aiCounters.transport += teams * icpBoost * transportInterMult;
         if (this.aiCounters.transport >= threshold) {
           this.aiCounters.transport = 0;
           // Smart AI Transport won't waste the LAST ambulance on a Green patient if Red/Yellow remain!
@@ -1574,67 +1593,87 @@ class StateManager {
     this.state.score += choice.scoreDelta;
     this.state.metrics.crisesResolved += 1;
 
-    // Place a persistent tactical marker on Commander's 3D Macro Map reflecting this crisis action!
-    if (this.state.commander) {
+    // Safe crisis countermeasures MUST be deployed manually by the Commander on the Macro Map (ZERO auto-placement!)
+    if (this.state.commander && isSafe) {
       const site = getCommanderSiteConfig(this.state.currentScenario?.id);
-      const hx = site.hazard.x;
-      const hy = site.hazard.y;
-      const markerCatalog = {
+      const deployCatalog = {
         evt_collapse_aftershock: {
-          safe: { icon: '🚧', label: '餘震警戒封鎖線', sub: '暫停熱區搜救・確保安全', x: hx, y: Math.min(82, hy + 13), radiusPct: site.hotRadiusPct + 4 },
-          risky: { icon: '⚠️', label: '落石冒進風險區', sub: '未撤離造成二次威脅', x: hx + 4, y: hy + 6, radiusPct: 9 }
+          icon: '🚧',
+          label: '餘震警戒封鎖線',
+          sub: '外圍封鎖撤離線',
+          radiusPct: site.hotRadiusPct + 4,
+          rule: 'perimeter',
+          hint: '請點選熱區外緣上風處劃設餘震封鎖線'
         },
         evt_train_smoke: {
-          safe: { icon: '💨', label: '消防排煙與上風防線', sub: '排煙壓制＋上風移位', x: Math.max(14, hx - 14), y: hy + 8, radiusPct: 12 },
-          risky: { icon: '⚠️', label: '濃煙干擾處置點', sub: '未移位致效率受阻', x: hx + 6, y: hy + 10, radiusPct: 10 }
+          icon: '💨',
+          label: '消防排煙與上風防線',
+          sub: '上風排煙壓制陣地',
+          radiusPct: 12,
+          rule: 'upwind',
+          hint: '請點選上風安全處部署消防排煙防線'
         },
         evt_chem_wind: {
-          safe: { icon: '🚿', label: '緊急簡易除污走廊', sub: '沖水除污＋遷移上風', x: Math.max(15, hx - 18), y: Math.min(80, hy + 14), radiusPct: 13 },
-          risky: { icon: '☣️', label: '化學二次污染擴散點', sub: '略過除污造成污染', x: Math.min(86, hx + 12), y: Math.min(82, hy + 14), radiusPct: 12 }
+          icon: '🚿',
+          label: '緊急簡易除污走廊',
+          sub: '上風／側風沖水除污',
+          radiusPct: 13,
+          rule: 'upwind',
+          hint: '請點選上風／側風緩衝帶設立緊急除污走廊'
         },
         evt_stadium_surge: {
-          safe: { icon: '👮', label: '警力單向救護專道', sub: '人車分流・暢通進出', x: 24, y: 82, radiusPct: 13 },
-          risky: { icon: '⚠️', label: '出口人潮壅塞瓶頸', sub: '未設管制線阻礙通行', x: hx, y: Math.min(86, hy + 14), radiusPct: 11 }
+          icon: '👮',
+          label: '警力單向救護專道',
+          sub: '外圍人車分流專道',
+          radiusPct: 13,
+          rule: 'cold',
+          hint: '請點選外圍冷區幹道指定警力單向救護專道'
         },
         evt_pileup_fire: {
-          safe: { icon: '🚒', label: '消防水線擴大警戒圈', sub: '水線掩護撤離', x: hx, y: hy, radiusPct: site.hotRadiusPct + 6 },
-          risky: { icon: '🔥', label: '高熱危害暴露區', sub: '貼近火燒車危險急救', x: hx + 6, y: hy + 8, radiusPct: 10 }
+          icon: '🚒',
+          label: '消防水線擴大警戒圈',
+          sub: '水線掩護警戒防線',
+          radiusPct: site.hotRadiusPct + 5,
+          rule: 'perimeter',
+          hint: '請點選事故外緣上風處部署消防水線警戒圈'
         },
         evt_family_media: {
-          safe: { icon: '⛺', label: '冷區家屬與媒體窗口', sub: '外圍統一接待・保護急救線', x: 18, y: 84, radiusPct: 10 },
-          risky: { icon: '⚠️', label: '家屬闖入干擾點', sub: '處置動線受干擾', x: this.state.commander.placements?.treatment?.x ?? 68, y: this.state.commander.placements?.treatment?.y ?? 68, radiusPct: 9 }
+          icon: '⛺',
+          label: '冷區家屬與媒體窗口',
+          sub: '外圍統一接待・保護急救線',
+          radiusPct: 10,
+          rule: 'cold',
+          hint: '請點選外圍冷區指定家屬與媒體統一窗口'
         }
       };
-      const def = markerCatalog[crisis.id]?.[isSafe ? 'safe' : 'risky'] || {
-        icon: isSafe ? '🛡️' : '⚠️',
-        label: isSafe ? `${crisis.name}・安全處置` : `${crisis.name}・冒進風險`,
-        sub: choice.proLabel || '',
-        x: isSafe ? 22 : hx + 5,
-        y: isSafe ? 78 : hy + 8,
-        radiusPct: 11
+      const spec = deployCatalog[crisis.id] || {
+        icon: '🛡️',
+        label: `${crisis.name}・安全防線`,
+        sub: choice.proLabel || '安全處置位置',
+        radiusPct: 11,
+        rule: 'upwind',
+        hint: '請在巨觀地圖點選安全部署位置'
       };
-      this.state.commander.crisisMarkers = [
-        ...(this.state.commander.crisisMarkers || []).filter((m) => m.crisisId !== crisis.id),
-        {
-          id: `CM-${crisis.id}-${Date.now()}`,
-          crisisId: crisis.id,
-          crisisName: crisis.name,
-          safe: isSafe,
-          time: this._formatElapsedTimestamp(),
-          ...def
-        }
-      ];
+      this.state.commander.pendingCrisisDeployment = {
+        crisisId: crisis.id,
+        crisisName: crisis.name,
+        time: this._formatElapsedTimestamp(),
+        ...spec
+      };
+      // Automatically open Macro Map so Commander personally designates the deployment coordinates!
+      this.state.commander.macroMapOpen = true;
     }
 
     if (isSafe) {
       this.state.metrics.crisesSafeChoices += 1;
       this.state.triagePauseSec = 4;
+      const pend = this.state.commander?.pendingCrisisDeployment;
       globalEvents.emit('INCIDENT_EVENT', {
-        name: '✓ 指揮官安全決策（已標示於巨觀圖）',
-        publicName: '安全第一決策正確！',
-        description: `完成【${crisis.name}】安全處置（+${choice.scoreDelta}），已於巨觀戰術圖標記防線，確保全體人員零二次傷害！`,
-        publicDescription: `正確避開二次危險（+${choice.scoreDelta}），並已標示於巨觀地圖上！`,
-        type: 'BONUS',
+        name: `📍 請指定【${pend?.label || crisis.name}】部署位置`,
+        publicName: `請在地圖上點選【${pend?.label || '安全防線'}】位置！`,
+        description: `${pend?.hint || '請指揮官直接在巨觀地圖上點擊部署位置'}（系統不自動放置，確認位置後可切回 3D 實戰）。`,
+        publicDescription: `${pend?.hint || '請在地圖點擊要架設的位置！'}`,
+        type: 'WARNING',
         value: choice.scoreDelta
       });
     } else if (choice.effect === 'RISKY_RUSH') {
@@ -1658,6 +1697,96 @@ class StateManager {
       });
     }
     this.state.activeCrisis = null;
+    this.emitUpdate();
+  }
+
+  /**
+   * Commander manually designates coordinates on the 3D Macro Map for a pending sudden-crisis countermeasure!
+   */
+  placeCrisisMarker(pt) {
+    const cmd = this.state.commander;
+    const pending = cmd?.pendingCrisisDeployment;
+    if (!cmd || !pending || !pt) return;
+
+    const site = getCommanderSiteConfig(this.state.currentScenario?.id);
+    const evalBase = evaluateMacroPlacement(
+      site,
+      pending.rule === 'cold' ? 'staging' : pending.rule === 'upwind' ? 'decon' : 'treatment',
+      pt,
+      cmd.currentWindDeg,
+      cmd.weatherPreset
+    );
+
+    let safe = !evalBase.inHot && !evalBase.inPlume;
+    let reason = '設於上風安全位置，有效發揮突發處置效能';
+
+    if (pending.rule === 'cold') {
+      if (evalBase.inHot || evalBase.inPlume) {
+        safe = false;
+        reason = '誤設於熱區或下風煙霧帶，家屬／車流面臨二次風險！';
+      } else if (evalBase.zone !== 'cold') {
+        safe = false;
+        reason = '過於靠近暖區急救核心，建議改設於外圍冷區！';
+      } else {
+        safe = true;
+        reason = '設於外圍冷區，有效分流且不干擾急救動線！';
+      }
+    } else if (pending.rule === 'perimeter') {
+      if (evalBase.inPlume) {
+        safe = false;
+        reason = '封鎖／水線陣地落入下風濃煙區，威脅執行人員安全！';
+      } else if (evalBase.distPct < site.hotRadiusPct - 4) {
+        safe = false;
+        reason = '過深進入災害熱區核心，容易遭受二次落石／高熱傷害！';
+      } else if (evalBase.distPct > site.warmRadiusPct + 18) {
+        safe = false;
+        reason = '距離事故核心過遠，封鎖／水線無法有效掩護熱區外緣！';
+      } else {
+        safe = true;
+        reason = '精準部署於熱區上風外緣警戒帶，有效隔離二次災害！';
+      }
+    } else {
+      // upwind
+      if (evalBase.inHot) {
+        safe = false;
+        reason = '誤入高危害熱區核心！';
+      } else if (evalBase.inPlume) {
+        safe = false;
+        reason = '位於濃煙／毒氣下風處，違反上風部署原則！';
+      }
+    }
+
+    cmd.crisisMarkers = [
+      ...(cmd.crisisMarkers || []).filter((m) => m.crisisId !== pending.crisisId),
+      {
+        id: `CM-${pending.crisisId}-${Date.now()}`,
+        crisisId: pending.crisisId,
+        crisisName: pending.crisisName,
+        icon: pending.icon,
+        label: pending.label,
+        sub: safe ? pending.sub : '⚠️ 部署位置欠佳',
+        x: Math.round(pt.x * 10) / 10,
+        y: Math.round(pt.y * 10) / 10,
+        radiusPct: pending.radiusPct,
+        safe,
+        reason,
+        time: this._formatElapsedTimestamp()
+      }
+    ];
+    cmd.pendingCrisisDeployment = null;
+
+    const delta = safe ? 100 : -60;
+    this.state.score += delta;
+
+    globalEvents.emit('INCIDENT_EVENT', {
+      name: safe ? `✓ 已部署【${pending.label}】` : `⚠️ 【${pending.label}】位置警示`,
+      publicName: safe ? `成功部署【${pending.label}】！` : `【${pending.label}】位置有風險！`,
+      description: `${reason}（${delta >= 0 ? `+${delta}` : delta}），可隨時點右上「返回 3D 實戰」。`,
+      publicDescription: `${reason}（${delta >= 0 ? `+${delta}` : delta}）`,
+      type: safe ? 'BONUS' : 'WARNING',
+      value: delta
+    });
+
     this.emitUpdate();
   }
 
@@ -2252,11 +2381,12 @@ class StateManager {
     const netScore = byAi ? Math.round(totalDelta * 0.55) : totalDelta;
     this.state.score += netScore;
 
-    // Realistic boarding phase (3s) BEFORE ambulance closes doors and pulls out!
+    // Realistic boarding phase (3s + spatial interference penalty) BEFORE ambulance closes doors and pulls out!
     const extraPassengers = Math.max(0, passengerObjs.length - 1);
-    const baseTurnaround = Math.round((hosp.etaMin || 4) * 3.8 * (1 + extraPassengers * 0.15)) + extraPassengers * 2;
+    const boardExtra = this.state.playerRole === 'COMMANDER' ? (this.state.commander?.interference?.boardExtraSec || 0) : 0;
+    const baseTurnaround = Math.round((hosp.etaMin || 4) * 3.8 * (1 + extraPassengers * 0.15)) + extraPassengers * 2 + boardExtra;
     v.boarding = true;
-    v.boardingSec = 3;
+    v.boardingSec = 3 + boardExtra;
     v.boardingPatients = passengerObjs.map((p) => p.id);
     v.departed = false;
     v.arriving = false;

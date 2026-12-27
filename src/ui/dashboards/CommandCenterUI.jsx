@@ -200,6 +200,9 @@ function CommanderControlsDock({
   }
 
   // STAGE 2 (OPS): Macro Relocation + Support Comms + Live 3-Section Manpower Allocation
+  const interIssues = commander.interference?.issues || [];
+  const pendingCrisis = commander.pendingCrisisDeployment;
+  const hasUrgentMacroAlert = !macroOpen && (Boolean(pendingCrisis) || commander.windShifted || interIssues.length > 0);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
       <div className="no-scrollbar" style={{ display: 'flex', gap: '0.3rem', overflowX: 'auto' }}>
@@ -214,8 +217,20 @@ function CommanderControlsDock({
             flexShrink: 0,
             padding: '0.34rem 0.54rem',
             fontSize: '0.7rem',
-            backgroundColor: commander.windShifted && !macroOpen ? 'rgba(234,179,8,0.9)' : macroOpen ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-            color: commander.windShifted && !macroOpen ? '#111827' : macroOpen ? 'var(--accent-fg)' : 'var(--hud-text)',
+            backgroundColor: hasUrgentMacroAlert
+              ? pendingCrisis || interIssues.some((x) => x.severity === 'high')
+                ? 'rgba(220,38,38,0.92)'
+                : 'rgba(234,179,8,0.9)'
+              : macroOpen
+                ? 'var(--accent)'
+                : 'rgba(255,255,255,0.12)',
+            color: hasUrgentMacroAlert
+              ? pendingCrisis || interIssues.some((x) => x.severity === 'high')
+                ? '#ffffff'
+                : '#111827'
+              : macroOpen
+                ? 'var(--accent-fg)'
+                : 'var(--hud-text)',
             border: '1px solid var(--hud-border)'
           }}
         >
@@ -223,11 +238,15 @@ function CommanderControlsDock({
           <span>
             {macroOpen
               ? '返回3D實戰'
-              : commander.windShifted
-                ? '⚠️巨觀圖/遷站'
-                : (commander.crisisMarkers || []).length > 0
-                  ? `巨觀圖(${commander.crisisMarkers.length}標示)`
-                  : '巨觀圖/遷站'}
+              : pendingCrisis
+                ? `📍待指定:${pendingCrisis.label}`
+                : interIssues.length > 0
+                  ? `⚠️動線干涉(${interIssues.length})・遷站`
+                  : commander.windShifted
+                    ? '⚠️風向突變・遷站'
+                    : (commander.crisisMarkers || []).length > 0
+                      ? `巨觀圖(${commander.crisisMarkers.length}標示)`
+                      : '巨觀圖/遷站'}
           </span>
         </button>
 
@@ -507,7 +526,9 @@ export default function CommandCenterUI() {
           <CommanderMacroMap
             gameStateData={gameStateData}
             pendingFacility={pendingFacility}
+            pendingCrisisDeployment={cmd.pendingCrisisDeployment}
             onPlaceFacility={handleMacroFacilityPlace}
+            onPlaceCrisisMarker={(pt) => gameState.placeCrisisMarker(pt)}
             onSwitchTo3D={() => gameState.toggleCommanderMacroMap(false)}
             rightControlsTop={eventBanner ? 156 : 104}
           />
@@ -890,6 +911,31 @@ export default function CommandCenterUI() {
                 <span>{eventBanner.description}</span>
               </div>
               <X size={13} style={{ flexShrink: 0 }} />
+            </div>
+          )}
+
+          {/* Commander Crisis Manual Deployment Hint Pill */}
+          {!pendingFacility && playerRole === 'COMMANDER' && cmd.pendingCrisisDeployment && (
+            <div
+              className="hud-interactive anim-slide-up"
+              style={{
+                alignSelf: 'center',
+                backgroundColor: 'rgba(220,38,38,0.95)',
+                color: '#ffffff',
+                border: '1.5px solid #fde047',
+                borderRadius: '999px',
+                padding: '0.36rem 0.85rem',
+                fontSize: '0.75rem',
+                fontWeight: 900,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                boxShadow: '0 4px 18px rgba(220,38,38,0.45)'
+              }}
+            >
+              <span>
+                📍 請指揮官點選巨觀地圖部署【{cmd.pendingCrisisDeployment.icon} {cmd.pendingCrisisDeployment.label}】— {cmd.pendingCrisisDeployment.hint}
+              </span>
             </div>
           )}
 

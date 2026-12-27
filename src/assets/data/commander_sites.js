@@ -543,3 +543,242 @@ export const COMMANDER_SITES = {
 export function getCommanderSiteConfig(scenarioId) {
   return COMMANDER_SITES[scenarioId] || COMMANDER_SITES.scenario_collapse;
 }
+
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+/**
+ * Compute real ICS spatial interference between Commander's Stage-1/Stage-2 facility placements.
+ * Poor relative placement causes tangible Stage-2 operational penalties & 3D visual warnings.
+ */
+export function computeCommanderInterference(site, placements = {}, windFromDeg = 45, preset = null) {
+  const issues = [];
+  let treatRateMult = 1.0;
+  let carryRateMult = 1.0;
+  let transportRateMult = 1.0;
+  let boardExtraSec = 0;
+  let deconReverseFlow = false;
+  let treatStageOverlap = false;
+  let icpTreatOverlap = false;
+
+  const { icp, decon, treatment, staging } = placements || {};
+  const hx = site?.hazard?.x ?? 50;
+  const hy = site?.hazard?.y ?? 44;
+
+  const distBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const distToHazard = (a) => Math.hypot(a.x - hx, a.y - hy);
+
+  // 1. Treatment <-> Staging Overlap (< 11% on macro map): ambulance exhaust & traffic invade medical mats
+  if (treatment && staging) {
+    const dTS = distBetween(treatment, staging);
+    if (dTS < 11.5) {
+      treatStageOverlap = true;
+      boardExtraSec += 2;
+      transportRateMult *= 0.80;
+      issues.push({
+        code: 'TREAT_STAGE_OVERLAP',
+        severity: 'high',
+        from: 'treatment',
+        to: 'staging',
+        title: '處置區與集結區過近干涉',
+        detail: `兩區間距僅 ${Math.round(dTS)}%（建議 ≥12%），救護車進出排氣與倒車動線直接干擾醫療地墊，上車交接 +2 秒、後送效率 -20%。`
+      });
+    } else if (dTS > 44) {
+      boardExtraSec += 2;
+      transportRateMult *= 0.78;
+      issues.push({
+        code: 'LONG_STAGE_WALK',
+        severity: 'medium',
+        from: 'treatment',
+        to: 'staging',
+        title: '集結區距處置區過遠',
+        detail: `處置區與集結區相距 ${Math.round(dTS)}%，推床轉送上車距離過長，登車耗時 +2 秒、後送流轉 -22%。`
+      });
+    }
+  }
+
+  // 2. ICP <-> Treatment Overlap (< 10%): radio command crowd & medical care collide
+  if (icp && treatment) {
+    const dIT = distBetween(icp, treatment);
+    if (dIT < 10.5) {
+      icpTreatOverlap = true;
+      treatRateMult *= 0.85;
+      carryRateMult *= 0.88;
+      issues.push({
+        code: 'ICP_TREAT_OVERLAP',
+        severity: 'high',
+        from: 'icp',
+        to: 'treatment',
+        title: 'ICP 指揮車與處置區動線混雜',
+        detail: `指揮車與處置區間距僅 ${Math.round(dIT)}%，指揮協調人車與傷患救治區重疊，處置效率 -15%、轉運協調 -12%。`
+      });
+    }
+  }
+
+  // 3. Long Stretcher Carry from Hot Zone to Treatment (> 40%)
+  if (treatment) {
+    const dHT = distToHazard(treatment);
+    if (dHT > 40) {
+      carryRateMult *= 0.70;
+      issues.push({
+        code: 'LONG_CARRY',
+        severity: 'medium',
+        from: 'hazard',
+        to: 'treatment',
+        title: '處置區距熱區過遠（長距離搬運）',
+        detail: `處置區距災害核心達 ${Math.round(dHT)}%（黃金搬運半徑 ≤40%），特搜與救護員擔架往返拉長，檢傷轉入速度 -30%。`
+      });
+    }
+  }
+
+  // 4. Hazmat Decon Reverse Flow (Decon placed farther from Hot Zone than Treatment!)
+  if (site?.requiresDecon && decon && treatment) {
+    const dHD = distToHazard(decon);
+    const dHT = distToHazard(treatment);
+    if (dHD > dHT + 3.5) {
+      deconReverseFlow = true;
+      treatRateMult *= 0.62;
+      issues.push({
+        code: 'DECON_REVERSE_FLOW',
+        severity: 'high',
+        from: 'decon',
+        to: 'treatment',
+        title: '化災除污動線逆流（先入處置後除污）',
+        detail: `除污站（距熱區 ${Math.round(dHD)}%）設得比處置區（${Math.round(dHT)}%）更遠，傷患未經除污即穿越醫療區，造成二次污染與處置效率 -38%！`
+      });
+    }
+  }
+
+  // 5. Decon <-> Staging Overlap (< 10%): runoff & mist interfere with ambulance bays
+  if (decon && staging) {
+    const dDS = distBetween(decon, staging);
+    if (dDS < 10.5) {
+      boardExtraSec += 2;
+      transportRateMult *= 0.85;
+      issues.push({
+        code: 'DECON_STAGE_CONFLICT',
+        severity: 'medium',
+        from: 'decon',
+        to: 'staging',
+        title: '除污站廢水干擾救護車集結區',
+        detail: `除污站與集結區僅距 ${Math.round(dDS)}%，除污廢水與水霧影響車輛進出視線，登車 +2 秒。`
+      });
+    }
+  }
+
+  // 6. Downwind / Hot-Zone direct exposure check
+  if (icp?.danger || treatment?.danger) {
+    const targetName = icp?.danger && treatment?.danger ? 'ICP 與處置區' : icp?.danger ? 'ICP 指揮車' : '處置區';
+    issues.push({
+      code: 'DOWNWIND_EXPOSURE',
+      severity: 'high',
+      from: 'hazard',
+      to: treatment?.danger ? 'treatment' : 'icp',
+      title: `${targetName}落入熱區／下風濃煙區`,
+      detail: `目前風向（${getWindCompassLabel(windFromDeg)}）將濃煙／毒氣直吹該站點，醫療效率 -50% 且傷患加速惡化，請立刻切回巨觀圖遷站！`
+    });
+  }
+
+  return {
+    issues,
+    treatRateMult: Math.round(treatRateMult * 100) / 100,
+    carryRateMult: Math.round(carryRateMult * 100) / 100,
+    transportRateMult: Math.round(transportRateMult * 100) / 100,
+    boardExtraSec,
+    deconReverseFlow,
+    treatStageOverlap,
+    icpTreatOverlap,
+    penaltyScore: issues.reduce((acc, it) => acc + (it.severity === 'high' ? 12 : 6), 0)
+  };
+}
+
+/**
+ * Map Commander's Stage-1/Stage-2 macro-map (x%, y%) placements into real Stage-2 3D coordinates
+ * so ICP Fire Command SUV, 4-Mat Treatment Cluster, Yellow Decon Tent, and Ambulance Staging Bays
+ * physically reflect the Commander's spatial decisions!
+ */
+export function computeCommander3DStageLayout(site, placements = {}, interference = null) {
+  const hx = site?.hazard?.x ?? 50;
+  const hy = site?.hazard?.y ?? 44;
+  const { icp, decon, treatment, staging } = placements || {};
+
+  // 1. Treatment 4-Mat Cluster offset (default { x: 0, z: 0 }, centered around x=0, z=1.2)
+  let matsOffset = { x: 0, z: 0 };
+  if (treatment) {
+    const dx = clampNum((treatment.x - hx) / 42, -1, 1);
+    const dist = Math.hypot(treatment.x - hx, treatment.y - hy);
+    const distNorm = clampNum(dist / 50, 0.12, 1.0);
+    matsOffset = {
+      x: Math.round(clampNum(dx * 5.2, -5.2, 5.2) * 10) / 10,
+      // Closer to hazard -> moves North (-Z toward debris/smoke); farther -> moves South (+Z)
+      z: Math.round(clampNum((distNorm - 0.52) * 5.0, -2.8, 2.2) * 10) / 10
+    };
+  }
+
+  // 2. Ambulance Staging Bays X-shift & Z-depth (crowds toward mats if treatStageOverlap!)
+  let stagingShiftX = 0;
+  let stagingBayZ = 10.4;
+  if (staging) {
+    const dxS = clampNum((staging.x - hx) / 42, -1, 1);
+    stagingShiftX = Math.round(clampNum(dxS * 3.8, -3.8, 3.8) * 10) / 10;
+    if (interference?.treatStageOverlap) {
+      stagingBayZ = Math.round(clampNum(8.2 + matsOffset.z * 0.45, 7.6, 9.2) * 10) / 10;
+    }
+  }
+
+  // 3. ICP Fire Command SUV position
+  let icpPos = { x: -12.6, z: -2.0, rotY: 0.22 };
+  const icpVisible = Boolean(icp);
+  if (icp) {
+    const dxI = clampNum((icp.x - hx) / 42, -1, 1);
+    const distI = Math.hypot(icp.x - hx, icp.y - hy);
+    const distNormI = clampNum(distI / 50, 0.14, 1.0);
+    let ix = clampNum(dxI * 14.2, -15.2, 15.2);
+    let iz = clampNum(-6.2 + distNormI * 11.8, -6.4, 6.8);
+
+    if (interference?.icpTreatOverlap) {
+      // Visually show ICP crowding the edge of the treatment mats!
+      ix = clampNum(matsOffset.x + (ix >= matsOffset.x ? 5.2 : -5.2), -14.8, 14.8);
+      iz = clampNum(matsOffset.z + 0.6, -5.0, 6.2);
+    } else {
+      // Keep clean clearance from the 4-mat rectangle (approx matsOffset.x ± 7.6, matsOffset.z - 4.4 .. +6.8)
+      if (Math.abs(ix - matsOffset.x) < 8.4 && iz > matsOffset.z - 4.8 && iz < matsOffset.z + 6.8) {
+        ix = ix >= matsOffset.x ? Math.min(15.2, matsOffset.x + 9.2) : Math.max(-15.2, matsOffset.x - 9.2);
+      }
+    }
+    const rotY = ix < 0 ? 0.28 : -0.28;
+    icpPos = { x: Math.round(ix * 10) / 10, z: Math.round(iz * 10) / 10, rotY };
+  }
+
+  // 4. Yellow Inflatable Decon Tent position (visible whenever placed!)
+  let deconPos = { x: 8.8, z: -5.2, rotY: 0 };
+  const deconVisible = Boolean(decon);
+  if (decon) {
+    const dxD = clampNum((decon.x - hx) / 42, -1, 1);
+    const distD = Math.hypot(decon.x - hx, decon.y - hy);
+    const distNormD = clampNum(distD / 50, 0.14, 1.0);
+    let dcx = clampNum(dxD * 12.2, -13.2, 13.2);
+    let dcz = clampNum(-7.4 + distNormD * 11.2, -7.2, 6.2);
+    if (interference?.deconReverseFlow) {
+      // Visually sit BEHIND (South of) the treatment mats to show reverse flow!
+      dcz = clampNum(matsOffset.z + 6.0, 4.0, 7.6);
+    } else if (Math.abs(dcx - matsOffset.x) < 7.8 && dcz > matsOffset.z - 4.2 && dcz < matsOffset.z + 6.2) {
+      // Sit cleanly in front (North) of mats as proper Hot->Decon->Treatment corridor!
+      dcz = clampNum(matsOffset.z - 5.2, -7.2, -3.5);
+    }
+    deconPos = {
+      x: Math.round(dcx * 10) / 10,
+      z: Math.round(dcz * 10) / 10,
+      rotY: dcx < 0 ? 0.16 : -0.16
+    };
+  }
+
+  return {
+    matsOffset,
+    stagingShiftX,
+    stagingBayZ,
+    icpPos,
+    icpVisible,
+    deconPos,
+    deconVisible
+  };
+}

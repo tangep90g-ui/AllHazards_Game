@@ -206,7 +206,9 @@ function makePillSprite(text, { sub = '', bg = 'rgba(15,23,42,0.92)', fg = '#fff
 export default function CommanderMacroMap({
   gameStateData,
   pendingFacility,
+  pendingCrisisDeployment,
   onPlaceFacility,
+  onPlaceCrisisMarker,
   onSwitchTo3D,
   rightControlsTop = 104
 }) {
@@ -236,8 +238,26 @@ export default function CommanderMacroMap({
 
   const mountRef = useRef(null);
   const engRef = useRef(null);
-  const livePropsRef = useRef({ pendingFacility, isTrain, site, windDeg, preset, onPlaceFacility });
-  livePropsRef.current = { pendingFacility, isTrain, site, windDeg, preset, onPlaceFacility };
+  const livePropsRef = useRef({
+    pendingFacility,
+    pendingCrisisDeployment,
+    isTrain,
+    site,
+    windDeg,
+    preset,
+    onPlaceFacility,
+    onPlaceCrisisMarker
+  });
+  livePropsRef.current = {
+    pendingFacility,
+    pendingCrisisDeployment,
+    isTrain,
+    site,
+    windDeg,
+    preset,
+    onPlaceFacility,
+    onPlaceCrisisMarker
+  };
 
   // 1. Initialize True Three.js Interactive 3D District Tactical Tabletop
   useEffect(() => {
@@ -382,7 +402,8 @@ export default function CommanderMacroMap({
 
     const onPointerUp = (ev) => {
       const lp = livePropsRef.current;
-      if (!lp.pendingFacility) return;
+      const activeMode = lp.pendingFacility ? 'facility' : lp.pendingCrisisDeployment ? 'crisis' : null;
+      if (!activeMode) return;
       if (Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 8) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
@@ -397,10 +418,33 @@ export default function CommanderMacroMap({
       const pt3 = hits[0].point;
       const pctPt = worldToPct(pt3.x, pt3.z);
 
+      if (activeMode === 'crisis') {
+        if (lp.isTrain) {
+          const check = evaluateMacroPlacement(
+            lp.site,
+            lp.pendingCrisisDeployment.rule === 'cold' ? 'staging' : 'decon',
+            pctPt,
+            lp.windDeg,
+            lp.preset
+          );
+          if (check.inPlume || (lp.pendingCrisisDeployment.rule !== 'perimeter' && check.inHot)) {
+            setTrainConfirm({
+              mode: 'crisis',
+              pt: pctPt,
+              reason: `【${lp.pendingCrisisDeployment.label}】${check.reason}`
+            });
+            return;
+          }
+        }
+        setTrainConfirm(null);
+        lp.onPlaceCrisisMarker?.(pctPt);
+        return;
+      }
+
       if (lp.isTrain) {
         const check = evaluateMacroPlacement(lp.site, lp.pendingFacility, pctPt, lp.windDeg, lp.preset);
         if (check.danger) {
-          setTrainConfirm({ facility: lp.pendingFacility, pt: pctPt, reason: check.reason });
+          setTrainConfirm({ mode: 'facility', facility: lp.pendingFacility, pt: pctPt, reason: check.reason });
           return;
         }
       }
@@ -838,7 +882,7 @@ export default function CommanderMacroMap({
           width: '100%',
           height: '100%',
           touchAction: 'none',
-          cursor: pendingFacility ? 'crosshair' : 'grab'
+          cursor: pendingFacility || pendingCrisisDeployment ? 'crosshair' : 'grab'
         }}
       />
 
@@ -1114,7 +1158,11 @@ export default function CommanderMacroMap({
             <button
               type="button"
               onClick={() => {
-                onPlaceFacility?.(trainConfirm.facility, trainConfirm.pt);
+                if (trainConfirm.mode === 'crisis') {
+                  onPlaceCrisisMarker?.(trainConfirm.pt);
+                } else {
+                  onPlaceFacility?.(trainConfirm.facility, trainConfirm.pt);
+                }
                 setTrainConfirm(null);
               }}
               className="ah-btn"

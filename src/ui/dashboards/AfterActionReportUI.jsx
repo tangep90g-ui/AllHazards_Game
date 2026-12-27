@@ -1206,6 +1206,45 @@ export default function AfterActionReportUI({ gameStateData }) {
                 </div>
               )}
 
+              {/* Spatial Relative Layout & Interference Audit */}
+              <div
+                style={{
+                  padding: '0.62rem 0.72rem',
+                  borderRadius: 'var(--radius-btn)',
+                  backgroundColor: (evalData.spatialInterference || []).length > 0
+                    ? 'rgba(245, 158, 11, 0.14)'
+                    : 'rgba(22, 163, 74, 0.12)',
+                  border: `1.5px solid ${(evalData.spatialInterference || []).length > 0 ? '#f59e0b' : '#22c55e'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.3rem'
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '0.78rem',
+                    fontWeight: 900,
+                    color: (evalData.spatialInterference || []).length > 0 ? '#fbbf24' : '#4ade80'
+                  }}
+                >
+                  📐 空間相對配置與動線干涉檢討（ICP ／ 除污 ／ 處置 ／ 集結）
+                </div>
+                {(evalData.spatialInterference || []).length === 0 ? (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-main)', lineHeight: 1.45 }}>
+                    ✓ 各區相對間距、搬運半徑與除污／後送動線銜接順暢，階段 2 零空間干涉！
+                  </div>
+                ) : (
+                  (evalData.spatialInterference || []).map((iss, idx) => (
+                    <div key={`${iss.code}-${idx}`} style={{ fontSize: '0.74rem', lineHeight: 1.45, color: 'var(--text-main)' }}>
+                      <strong style={{ color: iss.severity === 'high' ? '#fca5a5' : '#fde047' }}>
+                        • {iss.title}：
+                      </strong>
+                      {iss.detail}
+                    </div>
+                  ))
+                )}
+              </div>
+
               {/* CSCATTT 7-Step Structured Checklist */}
               {Array.isArray(evalData.cscatttItems) && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>

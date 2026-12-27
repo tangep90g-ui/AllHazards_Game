@@ -19,7 +19,12 @@ const SHARED_ENV_KEYS = [
   'tarp',
   'train_coach',
   'tree',
-  'triage_tent'
+  'triage_tent',
+  'bg_qianjia_station',
+  'bg_hsp_fab',
+  'bg_hsinchu_stadium',
+  'bg_freeway_gantry',
+  'decon_tent'
 ];
 
 const CLAY_MODEL_KEYS = [
@@ -676,7 +681,131 @@ function buildBlenderTriagePad(kit, cfg, isClay, pbr) {
   return group;
 }
 
-function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambientActors = []) {
+function buildScenarioBackdropGroup(scenId, kit, isClay) {
+  const holder = new THREE.Group();
+
+  const addTrees = (coords) => {
+    coords.forEach(([tx, tz, sc], idx) => {
+      const t = cloneModel(kit.tree);
+      t.position.set(tx, 0, tz);
+      t.rotation.y = idx * 1.15;
+      t.scale.setScalar(sc);
+      t.add(createContactShadow(3.6, 3.6, isClay ? 0.3 : 0.52));
+      holder.add(t);
+    });
+  };
+
+  if (scenId === 'scenario_train' && kit.bg_qianjia_station) {
+    // 臺鐵六家線千甲車站高架月台 + 架空電車線 + 頭前溪河堤
+    const st = cloneModel(kit.bg_qianjia_station);
+    st.position.set(0, 0, -18.8);
+    holder.add(st);
+
+    const signTex = makeSignboardTexture('臺鐵 千甲車站', '六家線・公道五路一段', '#0c4a6e', '#ffffff', '#bae6fd', !isClay);
+    const signBox = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 1.1, 0.24),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: isClay ? 0.65 : 0.42 })
+    );
+    signBox.position.set(0, 3.9, -15.6);
+    signBox.castShadow = true;
+    holder.add(signBox);
+
+    addTrees([
+      [-17.2, -13.6, 1.05],
+      [-11.8, -14.2, 0.92],
+      [11.8, -14.2, 0.95],
+      [17.2, -13.6, 1.06],
+      [-16.4, 7.6, 0.98],
+      [16.4, 7.6, 0.98]
+    ]);
+    return holder;
+  }
+
+  if (scenId === 'scenario_chemical' && kit.bg_hsp_fab) {
+    // 新竹科學園區半導體無塵室廠房雙翼 + 化學管橋 + 雙座儲槽
+    const fab = cloneModel(kit.bg_hsp_fab);
+    fab.position.set(0, 0, -19.2);
+    holder.add(fab);
+
+    const fabSignL = makeSignboardTexture('新竹科學園區・力行晶圓廠', 'HSINCHU SCIENCE PARK FAB-12', '#0f172a', '#ffffff', '#38bdf8', !isClay);
+    const signL = new THREE.Mesh(
+      new THREE.BoxGeometry(8.8, 1.15, 0.24),
+      new THREE.MeshStandardMaterial({ map: fabSignL, roughness: isClay ? 0.65 : 0.4 })
+    );
+    signL.position.set(-10.5, 7.55, -15.85);
+    holder.add(signL);
+
+    const hazSignR = makeSignboardTexture('⚠️ 化學品與特氣管制區', 'HAZMAT RESTRICTED・力行一路', '#854d0e', '#fef08a', '#ffffff', !isClay);
+    const signR = new THREE.Mesh(
+      new THREE.BoxGeometry(8.4, 1.15, 0.24),
+      new THREE.MeshStandardMaterial({ map: hazSignR, roughness: isClay ? 0.65 : 0.4 })
+    );
+    signR.position.set(10.5, 7.55, -15.85);
+    holder.add(signR);
+
+    addTrees([
+      [-18.8, -13.2, 0.92],
+      [18.8, -13.2, 0.92],
+      [-16.5, 7.4, 0.96],
+      [16.5, 7.4, 0.96]
+    ]);
+    return holder;
+  }
+
+  if (scenId === 'scenario_stadium' && kit.bg_hsinchu_stadium) {
+    // 新竹市立體育館弧形金屬屋頂 + 散場大階梯 + 新竹公園綠帶
+    const stad = cloneModel(kit.bg_hsinchu_stadium);
+    stad.position.set(0, 0, -19.5);
+    holder.add(stad);
+
+    const stadSign = makeSignboardTexture('新竹市立體育館', 'HSINCHU MUNICIPAL STADIUM・公園路295號', '#991b1b', '#ffffff', '#fde68a', !isClay);
+    const signBox = new THREE.Mesh(
+      new THREE.BoxGeometry(9.6, 1.15, 0.26),
+      new THREE.MeshStandardMaterial({ map: stadSign, roughness: isClay ? 0.65 : 0.4 })
+    );
+    signBox.position.set(0, 5.45, -14.85);
+    holder.add(signBox);
+
+    addTrees([
+      [-17.4, -14.6, 1.18],
+      [-14.2, -13.2, 1.06],
+      [14.2, -13.2, 1.06],
+      [17.4, -14.6, 1.18],
+      [-16.2, 7.2, 1.08],
+      [16.2, 7.2, 1.08]
+    ]);
+    return holder;
+  }
+
+  if (scenId === 'scenario_pileup' && kit.bg_freeway_gantry) {
+    // 國道三號 109K 香山交流道跨線鋼構門架 + 3面國道綠牌 + 防眩板護欄 + 香山綠丘
+    const fwy = cloneModel(kit.bg_freeway_gantry);
+    fwy.position.set(0, 0, -17.6);
+    holder.add(fwy);
+
+    const gantrySigns = [
+      { x: -8.8, w: 6.0, t1: '國道 3 號 南下', t2: '109K 香山段' },
+      { x: 0.0, w: 9.0, t1: '香山交流道  109 ↗', t2: '中華路六段・台1線' },
+      { x: 8.8, w: 6.0, t1: '竹南  頭份 ⬇', t2: '苗栗方向  靠左直行' }
+    ];
+    gantrySigns.forEach((gs) => {
+      const gTex = makeSignboardTexture(gs.t1, gs.t2, '#065f46', '#ffffff', '#bbf7d0', !isClay);
+      const board = new THREE.Mesh(
+        new THREE.PlaneGeometry(gs.w, 1.98),
+        new THREE.MeshStandardMaterial({ map: gTex, roughness: 0.36 })
+      );
+      board.position.set(gs.x, 7.25, -16.82);
+      holder.add(board);
+    });
+
+    addTrees([
+      [-18.2, -15.4, 1.12],
+      [18.2, -15.4, 1.12]
+    ]);
+    return holder;
+  }
+
+  // Default: scenario_collapse — 光復路二段 × 忠孝路 台灣連棟透天店面 + 路邊機車 + 行道樹
   const buildings = [
     { x: -15.6, z: -17.8, sign: ['竹科生活館', '醫療器材・藥局', '#0e7490', '#ffffff', '#67e8f9'], vSign: ['竹科藥局', '#0e7490'], scaleY: 0.96 },
     { x: -5.2, z: -18.0, sign: ['新竹城隍米粉', '貢丸湯・小吃', '#991b1b', '#ffffff', '#fde047'], vSign: ['城隍米粉', '#991b1b'], scaleY: 1.08 },
@@ -709,25 +838,44 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
     vSign.castShadow = true;
     grp.add(vSign);
 
-    scene.add(grp);
+    holder.add(grp);
   });
 
-  // Sculpted Blender Street Trees (Poly Haven Bark + 220 Organic Leaf Clusters in Realistic!)
+  // Blender Taiwanese Scooters parked neatly along commercial shophouse curb
+  const scooterColors = [0xb91c1c, 0x1d4ed8, 0xe2e8f0, 0x1e293b, 0x047857, 0xd97706];
   [
+    [-12.2, -9.8, 0.22],
+    [-11.1, -9.8, 0.16],
+    [-10.0, -9.8, 0.25],
+    [11.4, -9.8, -0.22],
+    [12.5, -9.8, -0.15],
+    [13.6, -9.8, -0.24]
+  ].forEach(([sx, sz, rot], idx) => {
+    const sc = cloneModel(kit.scooter);
+    sc.position.set(sx, 0, sz);
+    sc.rotation.y = rot;
+    sc.scale.setScalar(1.15);
+    sc.add(createContactShadow(0.95, 1.5, 0.55));
+    sc.traverse((child) => {
+      if (child.isMesh && child.material?.name?.includes('ScooterBody')) {
+        child.material = child.material.clone();
+        child.material.color.setHex(scooterColors[idx % scooterColors.length]);
+      }
+    });
+    holder.add(sc);
+  });
+
+  addTrees([
     [-13.8, -12.6, 0.96],
     [0.0, -12.8, 1.08],
     [13.8, -12.6, 1.0],
     [-15.0, 7.2, 1.04],
     [15.0, 7.2, 1.04]
-  ].forEach(([tx, tz, sc], idx) => {
-    const t = cloneModel(kit.tree);
-    t.position.set(tx, 0, tz);
-    t.rotation.y = idx * 1.15;
-    t.scale.setScalar(sc);
-    t.add(createContactShadow(3.6, 3.6, isClay ? 0.3 : 0.52));
-    scene.add(t);
-  });
+  ]);
+  return holder;
+}
 
+function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambientActors = []) {
   // Blender White Pop-Up Triage Station Tent ("檢傷站") + HCFD Triage Officer EMT
   const tent = new THREE.Group();
   tent.position.set(9.0, 0, -6.4);
@@ -749,7 +897,7 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
   }
   scene.add(tent);
 
-  // Blender ICP Fire Command SUV (新竹市消防局 前進指揮車 + 雙紅爆閃燈!)
+  // Movable Blender ICP Fire Command SUV (新竹市消防局 前進指揮車 + 雙紅爆閃燈!)
   const icp = new THREE.Group();
   icp.position.set(-12.6, 0, -2.0);
   icp.rotation.y = 0.22;
@@ -789,29 +937,19 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
   }
   scene.add(icp);
 
-  // Blender Taiwanese Scooters parked neatly along curb
-  const scooterColors = [0xb91c1c, 0x1d4ed8, 0xe2e8f0, 0x1e293b, 0x047857, 0xd97706];
-  [
-    [-12.2, -9.8, 0.22],
-    [-11.1, -9.8, 0.16],
-    [-10.0, -9.8, 0.25],
-    [11.4, -9.8, -0.22],
-    [12.5, -9.8, -0.15],
-    [13.6, -9.8, -0.24]
-  ].forEach(([sx, sz, rot], idx) => {
-    const sc = cloneModel(kit.scooter);
-    sc.position.set(sx, 0, sz);
-    sc.rotation.y = rot;
-    sc.scale.setScalar(1.15);
-    sc.add(createContactShadow(0.95, 1.5, 0.55));
-    sc.traverse((child) => {
-      if (child.isMesh && child.material?.name?.includes('ScooterBody')) {
-        child.material = child.material.clone();
-        child.material.color.setHex(scooterColors[idx % scooterColors.length]);
-      }
-    });
-    scene.add(sc);
-  });
+  // Movable Blender Yellow Inflatable Hazmat Decon Corridor Tent (消防局化災除污走廊帳篷!)
+  const decon = new THREE.Group();
+  decon.position.set(12.2, 0, -5.2);
+  if (kit.decon_tent) {
+    decon.add(cloneModel(kit.decon_tent));
+  }
+  decon.add(createContactShadow(4.8, 3.6, isClay ? 0.35 : 0.55));
+  const deconSign = makeSignboardTexture('🚿 化災除污走廊 DECON', '消防局除污帳篷', '#854d0e', '#fef08a', '#ffffff', !isClay);
+  const deconBoard = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.65, 0.1), new THREE.MeshBasicMaterial({ map: deconSign }));
+  deconBoard.position.set(0, 2.95, 1.32);
+  decon.add(deconBoard);
+  decon.visible = false;
+  scene.add(decon);
 
   // Animated Rigged Taiwan Firefighters guarding Hot Zone Perimeter (NO frozen wax statues!)
   if (!isClay && kit.firefighter_rigged) {
@@ -823,7 +961,6 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
     scene.add(ffGuard.model);
     ambientActors.push(ffGuard);
 
-    // Patrolling Firefighter walking a realistic short perimeter beat near the hot zone cordon!
     const ffPatrol = createRiggedActor(kit.firefighter_rigged, ffClips, 'Walk');
     ffPatrol.model.position.set(-6.8, 0.02, -6.5);
     ffPatrol.model.add(createContactShadow(1.05, 1.05, 0.5));
@@ -842,6 +979,8 @@ function buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes = [], ambien
       scene.add(ff);
     });
   }
+
+  return { icpGroup: icp, deconGroup: decon };
 }
 
 // Reusable Yellow/Black Taiwan Hazard Cordon Tape Texture
@@ -1644,6 +1783,15 @@ export default function Hsinchu3DStage({
     const disasterHolder = new THREE.Group();
     scene.add(disasterHolder);
 
+    const backdropHolder = new THREE.Group();
+    scene.add(backdropHolder);
+
+    const matsClusterGroup = new THREE.Group();
+    scene.add(matsClusterGroup);
+
+    const interferenceVisualGroup = new THREE.Group();
+    scene.add(interferenceVisualGroup);
+
     // Rising Smoke Puffs
     const smokePuffs = [];
     const smokeGeo = isClay ? new THREE.SphereGeometry(0.95, 16, 14) : new THREE.DodecahedronGeometry(0.9, 1);
@@ -2323,6 +2471,11 @@ export default function Hsinchu3DStage({
       groundPlane,
       markingsPlane,
       disasterHolder,
+      backdropHolder,
+      matsClusterGroup,
+      interferenceVisualGroup,
+      icpGroup: null,
+      deconGroup: null,
       loadedScenarioId: null,
       patientNodes,
       vehicleNodes,
@@ -2360,10 +2513,14 @@ export default function Hsinchu3DStage({
         groundBaseMat.needsUpdate = true;
       }
 
-      buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes, ambientActors);
+      const opsProps = buildBlenderUrbanBackdrop(scene, kit, isClay, sceneStrobes, ambientActors);
+      if (engineRef.current) {
+        engineRef.current.icpGroup = opsProps.icpGroup;
+        engineRef.current.deconGroup = opsProps.deconGroup;
+      }
 
       Object.values(ZONE_STATIONS).forEach((cfg) => {
-        scene.add(buildBlenderTriagePad(kit, cfg, isClay, pbr));
+        matsClusterGroup.add(buildBlenderTriagePad(kit, cfg, isClay, pbr));
       });
 
       const useRiggedEmt = !isClay && Boolean(kit.emt_rigged);
@@ -2486,6 +2643,11 @@ export default function Hsinchu3DStage({
       releaseCarrierPair,
       scene,
       disasterHolder,
+      backdropHolder,
+      matsClusterGroup,
+      interferenceVisualGroup,
+      icpGroup,
+      deconGroup,
       haloGeo,
       haloTex,
       clinicalRingGeo,
@@ -2520,7 +2682,8 @@ export default function Hsinchu3DStage({
     }
     if (tacticalMarkersGroup) {
       tacticalMarkersGroup.clear();
-      if (role === 'COMMANDER' || tacticalAssets.length > 0) {
+      // In COMMANDER mode, real 3D ICP SUV, Decon Tent, Treatment Mats & Staging Bays physically relocate!
+      if (role !== 'COMMANDER' && tacticalAssets.length > 0) {
         const assetTitles = {
           action_icp: '📡 前進指揮站 ICP',
           action_setup_treatment: '⛺ 傷患處置區',
@@ -2595,9 +2758,110 @@ export default function Hsinchu3DStage({
       eng.loadedScenarioId = scenId;
       disasterHolder.clear();
       disasterHolder.add(buildBlenderDisasterGroup(scenId, kit, isClay, sceneStrobes));
+      if (backdropHolder) {
+        backdropHolder.clear();
+        backdropHolder.add(buildScenarioBackdropGroup(scenId, kit, isClay));
+      }
     }
 
-    // 3A. Sync Ambulances with PERMANENT FIXED BAYS (Zero sideways sliding when reinforcements arrive!)
+    // 3.0B Apply Stage-1 Commander Relative Facility Layout (ICP, Decon Tent, Treatment Mats, Ambulance Bays)
+    // AND render 3D Spatial Interference Warnings when facilities crowd/reverse-flow!
+    const cmdLayout = role === 'COMMANDER' ? gameStateData.commander?.stage3DLayout : null;
+    const cmdInterference = role === 'COMMANDER' ? gameStateData.commander?.interference : null;
+    const matsOffX = cmdLayout?.matsOffset?.x ?? 0;
+    const matsOffZ = cmdLayout?.matsOffset?.z ?? 0;
+    const stagingShiftX = cmdLayout?.stagingShiftX ?? 0;
+    const stagingBayZ = cmdLayout?.stagingBayZ ?? 10.4;
+
+    if (matsClusterGroup) {
+      matsClusterGroup.position.set(matsOffX, 0, matsOffZ);
+    }
+    if (icpGroup) {
+      if (cmdLayout) {
+        icpGroup.visible = cmdLayout.icpVisible;
+        icpGroup.position.set(cmdLayout.icpPos.x, 0, cmdLayout.icpPos.z);
+        icpGroup.rotation.y = cmdLayout.icpPos.rotY;
+      } else {
+        icpGroup.visible = true;
+        icpGroup.position.set(-12.6, 0, -2.0);
+        icpGroup.rotation.y = 0.22;
+      }
+    }
+    if (deconGroup) {
+      if (cmdLayout) {
+        deconGroup.visible = cmdLayout.deconVisible;
+        deconGroup.position.set(cmdLayout.deconPos.x, 0, cmdLayout.deconPos.z);
+        deconGroup.rotation.y = cmdLayout.deconPos.rotY;
+      } else {
+        deconGroup.visible = scenId === 'scenario_chemical';
+        deconGroup.position.set(13.2, 0, -5.6);
+        deconGroup.rotation.y = -0.18;
+      }
+    }
+    if (cmdSectionBadges) {
+      if (cmdSectionBadges.treatment?.sprite) {
+        cmdSectionBadges.treatment.sprite.position.set(matsOffX, 4.4, 3.8 + matsOffZ);
+      }
+      if (cmdSectionBadges.transport?.sprite) {
+        cmdSectionBadges.transport.sprite.position.set(stagingShiftX, 4.4, stagingBayZ + 1.0);
+      }
+    }
+
+    if (interferenceVisualGroup) {
+      interferenceVisualGroup.clear();
+      const issues = cmdInterference?.issues || [];
+      if (role === 'COMMANDER' && issues.length > 0) {
+        const anchors = {
+          hazard: new THREE.Vector3(0, 0.25, -9.6),
+          treatment: new THREE.Vector3(matsOffX, 0.25, 1.2 + matsOffZ),
+          staging: new THREE.Vector3(stagingShiftX, 0.25, stagingBayZ),
+          icp: new THREE.Vector3(cmdLayout?.icpPos?.x ?? -12.6, 0.25, cmdLayout?.icpPos?.z ?? -2.0),
+          decon: new THREE.Vector3(cmdLayout?.deconPos?.x ?? 12.2, 0.25, cmdLayout?.deconPos?.z ?? -5.2)
+        };
+        issues.forEach((iss, idx) => {
+          const pA = anchors[iss.from] || anchors.treatment;
+          const pB = anchors[iss.to] || anchors.staging;
+          const colHex = iss.severity === 'high' ? 0xef4444 : 0xf59e0b;
+
+          // Pulsing ground warning ring around destination station
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(2.6, 3.15, 36).rotateX(-Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+          );
+          ring.position.set(pB.x, 0.12, pB.z);
+          interferenceVisualGroup.add(ring);
+
+          // Red/Amber warning link line between interfering stations
+          const lineGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(pA.x, 0.45, pA.z),
+            new THREE.Vector3(pB.x, 0.45, pB.z)
+          ]);
+          const line = new THREE.Line(
+            lineGeo,
+            new THREE.LineBasicMaterial({ color: colHex, transparent: true, opacity: 0.9 })
+          );
+          interferenceVisualGroup.add(line);
+
+          // Floating 3D Interference Alert Plate at midpoint
+          const midX = (pA.x + pB.x) / 2;
+          const midZ = (pA.z + pB.z) / 2;
+          const iTex = makeSignboardTexture(
+            `⚠️ ${iss.title}`,
+            '空間配置干涉・可至巨觀圖調整',
+            iss.severity === 'high' ? '#991b1b' : '#92400e',
+            '#ffffff',
+            '#fde047',
+            false
+          );
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: iTex, depthTest: false }));
+          sp.scale.set(5.4, 1.38, 1);
+          sp.position.set(midX, 3.3 + idx * 1.15, midZ);
+          interferenceVisualGroup.add(sp);
+        });
+      }
+    }
+
+    // 3A. Sync Ambulances with PERMANENT FIXED BAYS (shifted dynamically by Commander Staging placement!)
     const bayCoordsByVehId = new Map();
     const usedBayIndices = new Set();
     vehicleNodes.forEach((vn) => {
@@ -2608,14 +2872,14 @@ export default function Hsinchu3DStage({
 
     vehicles.forEach((v, idx) => {
       let vNode = vehicleNodes.get(v.id);
-      const bayZ = 10.4;
+      const bayZ = stagingBayZ;
 
       if (!vNode) {
         // Claim first free permanent bay center-out ([2, 1, 3, 0, 4])!
         let chosenBay = BAY_ALLOC_ORDER.find((bi) => !usedBayIndices.has(bi));
         if (chosenBay === undefined) chosenBay = idx % FIXED_BAY_X.length;
         usedBayIndices.add(chosenBay);
-        const bayX = FIXED_BAY_X[chosenBay];
+        const bayX = FIXED_BAY_X[chosenBay] + stagingShiftX;
 
         const group = buildBlenderAmbulance(v, kit, isClay);
         if (v.arriving) {
@@ -2637,16 +2901,22 @@ export default function Hsinchu3DStage({
           turnTheta: 0
         };
         vehicleNodes.set(v.id, vNode);
-      } else if (vNode.phase === 'OFFSCREEN' && !v.departed) {
-        // Vehicle returning from hospital: claim an open bay if its old bay was taken
-        if (usedBayIndices.has(vNode.bayIdx)) {
-          const freeBay = BAY_ALLOC_ORDER.find((bi) => !usedBayIndices.has(bi));
-          if (freeBay !== undefined) {
-            vNode.bayIdx = freeBay;
-            vNode.bayX = FIXED_BAY_X[freeBay];
-          }
+      } else {
+        // Update bay coordinates cleanly if Commander relocated Staging while car is parked or offscreen
+        if (vNode.phase === 'PARKED' || vNode.phase === 'OFFSCREEN') {
+          vNode.bayX = FIXED_BAY_X[vNode.bayIdx] + stagingShiftX;
+          vNode.bayZ = stagingBayZ;
         }
-        usedBayIndices.add(vNode.bayIdx);
+        if (vNode.phase === 'OFFSCREEN' && !v.departed) {
+          if (usedBayIndices.has(vNode.bayIdx)) {
+            const freeBay = BAY_ALLOC_ORDER.find((bi) => !usedBayIndices.has(bi));
+            if (freeBay !== undefined) {
+              vNode.bayIdx = freeBay;
+              vNode.bayX = FIXED_BAY_X[freeBay] + stagingShiftX;
+            }
+          }
+          usedBayIndices.add(vNode.bayIdx);
+        }
       }
 
       bayCoordsByVehId.set(v.id, { x: vNode.bayX, z: vNode.bayZ });
@@ -2903,8 +3173,8 @@ export default function Hsinchu3DStage({
           const row = Math.floor(slotIdx / cols);
           const spacingX = zoneKey === 'green' ? 1.8 : 2.55;
           const spacingZ = zoneKey === 'green' ? 1.55 : 2.15;
-          const tx = st.x - ((cols - 1) * spacingX) / 2 + col * spacingX;
-          const tz = st.z - 1.0 + row * spacingZ;
+          const tx = st.x + matsOffX - ((cols - 1) * spacingX) / 2 + col * spacingX;
+          const tz = st.z + matsOffZ - 1.0 + row * spacingZ;
           // Sit/lie directly on top of the tarp surface (tarp cloth is at y=0.085..0.095)
           node.targetPos.set(tx, isClay ? 0.14 : 0.095, tz);
 
