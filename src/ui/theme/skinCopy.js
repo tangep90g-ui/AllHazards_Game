@@ -64,9 +64,10 @@ const UNIFIED_COPY = {
     quickStartBtn: (roleName) => `以【${roleName}】立即進入現場`
   },
   difficulties: {
-    train: { label: '訓練', desc: '節奏寬裕' },
+    train: { label: '訓練', desc: '寬裕提示' },
     combat: { label: '實戰', desc: '標準壓力' },
-    nightmare: { label: '惡夢', desc: '極限搶救' }
+    nightmare: { label: '極限', desc: '高壓搶救' },
+    surge: { label: '⚡湧入', desc: '無盡波次' }
   },
   pipeline: {
     untriaged: '待檢傷',
@@ -186,18 +187,13 @@ export const COPY = {
     ...UNIFIED_COPY,
     editionName: '台灣微縮實景'
   },
-  clay: {
-    ...UNIFIED_COPY,
-    editionName: '微縮公仔黏土'
-  },
-  // Legacy aliases just in case any external reference accesses COPY.pro / COPY.public
   pro: {
     ...UNIFIED_COPY,
     editionName: '台灣微縮實景'
   },
   public: {
     ...UNIFIED_COPY,
-    editionName: '微縮公仔黏土'
+    editionName: '台灣微縮實景'
   }
 };
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { gameState } from '../../core/StateManager';
-import { useSkin, SkinSwitchPill } from '../theme/SkinContext';
+import { useSkin } from '../theme/SkinContext';
+import AudioControlPill from '../components/AudioControlPill';
 import { Flag, HeartPulse, Truck, CheckCircle2 } from 'lucide-react';
 
 const TOKEN_DEFS = [
@@ -78,7 +79,7 @@ export default function SceneSizeupUI({ gameStateData }) {
           </h1>
           <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '2px' }}>{copy.sizeup.subtitle}</p>
         </div>
-        <SkinSwitchPill />
+        <AudioControlPill compact />
       </header>
 
       {/* Interactive Zone Map */}
@@ -99,7 +100,7 @@ export default function SceneSizeupUI({ gameStateData }) {
             style={{
               position: 'absolute',
               inset: 0,
-              backgroundImage: `url(${scenario.bgImage || '/bg_collapse.png'})`,
+              backgroundImage: `url(${scenario.bgImage || '/maps/site_collapse.jpg'})`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
               opacity: 0.28,

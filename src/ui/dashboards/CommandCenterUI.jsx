@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { gameState } from '../../core/StateManager';
 import { globalEvents } from '../../core/EventSystem';
-import { useSkin, SkinSwitchPill } from '../theme/SkinContext';
+import { useSkin } from '../theme/SkinContext';
 import {
   ScanEye,
   HeartPulse,
@@ -31,7 +31,9 @@ import TreatmentUI from './TreatmentUI';
 import Hsinchu3DStage from '../components/Hsinchu3DStage';
 import CommanderMacroMap from '../components/CommanderMacroMap';
 import CommanderMiniMapPiP from '../components/CommanderMiniMapPiP';
+import AudioControlPill from '../components/AudioControlPill';
 import MethaneReportModal from '../components/MethaneReportModal';
+import { soundEngine } from '../../core/SoundEngine';
 import GameManualModal from '../components/GameManualModal';
 
 const ROLE_ICON = {
@@ -175,7 +177,7 @@ function CommanderControlsDock({
           </button>
         </div>
 
-        {/* Row 2: Authorize Rescue Entry -> Transition to Stage 2 Live Ops */}
+        {/* Row 2: Authorize Rescue Entry -> Transition to Stage 2 Live Ops (or Act 2 in CHAIN mode!) */}
         <button
           type="button"
           onClick={() => {
@@ -185,16 +187,22 @@ function CommanderControlsDock({
           className="ah-btn"
           style={{
             width: '100%',
-            minHeight: '40px',
-            backgroundColor: '#16a34a',
+            minHeight: '44px',
+            backgroundColor: gameStateData.chainMode?.active ? '#ea580c' : '#16a34a',
             color: '#ffffff',
-            fontSize: '0.8rem',
+            fontSize: '0.82rem',
             fontWeight: 900,
-            boxShadow: '0 4px 14px rgba(22,163,74,0.38)'
+            boxShadow: gameStateData.chainMode?.active
+              ? '0 4px 16px rgba(234,88,12,0.45)'
+              : '0 4px 14px rgba(22,163,74,0.38)'
           }}
         >
-          <Play size={14} />
-          <span>核准搜救進入熱區・啟動階段 2 救援運轉</span>
+          <Play size={15} />
+          <span>
+            {gameStateData.chainMode?.active
+              ? '核准搜救・無縫接力進入【第 2 幕｜檢傷官】'
+              : '核准搜救進入熱區・啟動階段 2 救援運轉'}
+          </span>
         </button>
       </div>
     );
@@ -410,7 +418,10 @@ export default function CommandCenterUI() {
 
   useEffect(() => {
     const onStateUpdate = (newState) => setGameStateData(newState);
-    const onIncidentEvent = (evt) => setEventBanner(evt);
+    const onIncidentEvent = (evt) => {
+      setEventBanner(evt);
+      soundEngine.playRadioSquelch();
+    };
     globalEvents.on('STATE_UPDATE', onStateUpdate);
     globalEvents.on('INCIDENT_EVENT', onIncidentEvent);
     return () => {
@@ -433,7 +444,9 @@ export default function CommandCenterUI() {
     patients = [],
     vehicles = [],
     manpower = { parkedCars: 0, onSceneEmts: 2, neededEmts: 0, isShortage: false },
-    activeCrisis
+    activeCrisis,
+    chainMode = null,
+    surgeWave = 0
   } = gameStateData;
 
   const roleCopy = copy.roles[playerRole] || copy.roles.TRIAGE;
@@ -519,26 +532,66 @@ export default function CommandCenterUI() {
     staging: '車輛集結區'
   };
 
+  // Adaptive Steam-Grade Soundtrack Controller (SETUP -> OPS Calm / Tense / Climax)
+  const hasCriticalTension =
+    Boolean(activeCrisis) ||
+    Boolean(manpower.isShortage) ||
+    redUnstable >= 2 ||
+    Boolean(cmd.windShifted && (cmd.interference?.issues || []).length > 0);
+  useEffect(() => {
+    if (isCmdSetup) {
+      soundEngine.setMusicState('SETUP', 0);
+    } else {
+      const intensity = timeLeft <= 35 ? 2 : hasCriticalTension ? 1 : 0;
+      soundEngine.setMusicState('OPS', intensity);
+    }
+  }, [isCmdSetup, timeLeft <= 35, hasCriticalTension]);
+
   return (
     <div className="stage-fullscreen-root">
-      {/* Layer 1: Full-Bleed Macro Aerial Map (Commander Stage 1 / Relocate) OR 3D Hsinchu Diorama */}
+      {/* Layer 1: Dual-Canvas Keep-Alive (0ms Instant Switch between 3D Macro Sandtable & Close-Up 3D Diorama!) */}
       <div className="stage-canvas-layer">
-        {isCmdMacroView ? (
-          <CommanderMacroMap
-            gameStateData={gameStateData}
-            pendingFacility={pendingFacility}
-            pendingCrisisDeployment={cmd.pendingCrisisDeployment}
-            onPlaceFacility={handleMacroFacilityPlace}
-            onPlaceCrisisMarker={(pt) => gameState.placeCrisisMarker(pt)}
-            onSwitchTo3D={() => gameState.toggleCommanderMacroMap(false)}
-            rightControlsTop={eventBanner ? 156 : 104}
-          />
-        ) : (
-          <>
+        {playerRole === 'COMMANDER' && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              visibility: isCmdMacroView ? 'visible' : 'hidden',
+              pointerEvents: isCmdMacroView ? 'auto' : 'none',
+              zIndex: isCmdMacroView ? 2 : 1
+            }}
+          >
+            <CommanderMacroMap
+              gameStateData={gameStateData}
+              pendingFacility={pendingFacility}
+              pendingCrisisDeployment={cmd.pendingCrisisDeployment}
+              onPlaceFacility={handleMacroFacilityPlace}
+              onPlaceCrisisMarker={(pt) => gameState.placeCrisisMarker(pt)}
+              onSwitchTo3D={() => {
+                soundEngine.playTap();
+                gameState.toggleCommanderMacroMap(false);
+              }}
+              rightControlsTop={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
+              paused={!isCmdMacroView}
+            />
+          </div>
+        )}
+
+        {(playerRole !== 'COMMANDER' || cmd.phase === 'OPS') && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              visibility: isCmdMacroView ? 'hidden' : 'visible',
+              pointerEvents: isCmdMacroView ? 'none' : 'auto',
+              zIndex: isCmdMacroView ? 1 : 2
+            }}
+          >
             <Hsinchu3DStage
               gameStateData={gameStateData}
               selectedPatientId={selectedPatientId}
               onPatientSelect={(pid) => {
+                soundEngine.playTap();
                 setSelectedPatientId(pid);
                 setPanelOpen(true);
               }}
@@ -547,16 +600,20 @@ export default function CommandCenterUI() {
                   ? () => gameState.processActionChecklist('action_megaphone')
                   : null
               }
-              rightControlsTop={eventBanner ? 156 : 104}
+              rightControlsTop={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
+              paused={isCmdMacroView}
             />
-            {playerRole === 'COMMANDER' && cmd.phase === 'OPS' && (
+            {playerRole === 'COMMANDER' && cmd.phase === 'OPS' && !isCmdMacroView && (
               <CommanderMiniMapPiP
                 gameStateData={gameStateData}
-                onReturnToMacro={() => gameState.toggleCommanderMacroMap(true)}
-                topOffset={eventBanner ? 156 : 104}
+                onReturnToMacro={() => {
+                  soundEngine.playTap();
+                  gameState.toggleCommanderMacroMap(true);
+                }}
+                topOffset={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
               />
             )}
-          </>
+          </div>
         )}
       </div>
 
@@ -574,7 +631,71 @@ export default function CommandCenterUI() {
               gap: '0.32rem'
             }}
           >
-            {/* Row 1: Clock + Live Ambulance Strip + Role/Score + Style Switch + Help */}
+            {/* CHAIN Mode 4-Act Progress Ribbon (Visible Only in Flagship 4-Act Relay Mode) */}
+            {chainMode?.active && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.35rem',
+                  paddingBottom: '0.26rem',
+                  borderBottom: '1px solid rgba(251, 146, 60, 0.28)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.24rem', flex: 1 }}>
+                  {['1.指揮', '2.檢傷', '3.處置', '4.後送'].map((lbl, idx) => {
+                    const actNum = idx + 1;
+                    const done = actNum < chainMode.act;
+                    const active = actNum === chainMode.act;
+                    return (
+                      <span
+                        key={lbl}
+                        style={{
+                          flex: 1,
+                          textAlign: 'center',
+                          padding: '2px 3px',
+                          borderRadius: '6px',
+                          fontSize: '0.6rem',
+                          fontWeight: 900,
+                          backgroundColor: active
+                            ? 'rgba(234, 88, 12, 0.88)'
+                            : done
+                              ? 'rgba(22, 163, 74, 0.28)'
+                              : 'rgba(255,255,255,0.06)',
+                          color: active ? '#ffffff' : done ? '#86efac' : 'var(--hud-text-dim)'
+                        }}
+                      >
+                        {done ? `✓${lbl}` : lbl}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                <span className="ah-num" style={{ fontSize: '0.68rem', fontWeight: 900, color: '#fdba74', whiteSpace: 'nowrap' }}>
+                  本幕 {chainMode.actTimeLeft}s
+                </span>
+
+                {chainMode.act >= 2 && chainMode.act < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => gameState.advanceChainAct(true)}
+                    className="ah-btn"
+                    style={{
+                      padding: '2px 7px',
+                      fontSize: '0.62rem',
+                      backgroundColor: 'rgba(251, 146, 60, 0.24)',
+                      color: '#fdba74',
+                      border: '1px solid rgba(251, 146, 60, 0.5)'
+                    }}
+                  >
+                    下一幕 ▶
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Row 1: Clock + Live Ambulance Strip + Role/Score + Audio + Help */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', minWidth: 0 }}>
                 <span
@@ -599,6 +720,24 @@ export default function CommandCenterUI() {
                       : `建置 ${cmd.setupElapsedSec || 0}s`
                     : `${Math.floor(timeLeft / 60)}:${(timeLeft % 60).toString().padStart(2, '0')}`}
                 </span>
+
+                {surgeWave > 0 && (
+                  <span
+                    className="ah-num"
+                    style={{
+                      padding: '1px 5px',
+                      borderRadius: '6px',
+                      backgroundColor: 'rgba(234, 88, 12, 0.26)',
+                      color: '#fdba74',
+                      border: '1px solid rgba(251, 146, 60, 0.45)',
+                      fontSize: '0.62rem',
+                      fontWeight: 900,
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    ⚡W{surgeWave}
+                  </span>
+                )}
 
                 {/* Role-Tailored Compact Live KPI Strip (Instead of Transport-only Ambulance Bar!) */}
                 <div
@@ -746,7 +885,7 @@ export default function CommandCenterUI() {
                   </span>
                 )}
 
-                <SkinSwitchPill />
+                <AudioControlPill compact />
 
                 <button
                   type="button"
@@ -1192,6 +1331,38 @@ export default function CommandCenterUI() {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cinematic CHAIN Mode Act-Transition Fanfare Banner */}
+      {chainMode?.banner && (
+        <div
+          className="anim-slide-up"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            zIndex: 75,
+            width: 'min(90vw, 420px)',
+            padding: '1rem 1.2rem',
+            borderRadius: '18px',
+            background: 'linear-gradient(135deg, rgba(15,23,42,0.94), rgba(30,41,59,0.94))',
+            border: '2px solid #fb923c',
+            boxShadow: '0 20px 50px rgba(0,0,0,0.65), 0 0 28px rgba(251,146,60,0.35)',
+            textAlign: 'center',
+            pointerEvents: 'none'
+          }}
+        >
+          <div style={{ fontSize: '0.72rem', fontWeight: 900, letterSpacing: '0.12em', color: '#fdba74', marginBottom: '4px' }}>
+            🔥 全災害四職接力戰役 ・ ACT {chainMode.banner.act} / 4
+          </div>
+          <div style={{ fontSize: '1.18rem', fontWeight: 900, color: '#ffffff', marginBottom: '6px' }}>
+            {chainMode.banner.title}
+          </div>
+          <div style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.45, fontWeight: 600 }}>
+            {chainMode.banner.subtitle}
           </div>
         </div>
       )}

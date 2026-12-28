@@ -23,24 +23,22 @@ import {
   getDownwindVectorPct,
   evaluateMacroPlacement
 } from '../../assets/data/commander_sites';
-import { useSkin } from '../theme/SkinContext';
 
 const BOARD_W = 160;
 const BOARD_H = 120;
 
-// Cached lightweight Blender 3D miniature facility models for the Macro District Sandtable
-const macroMiniKitCache = {};
-function loadMacroMiniKit(style) {
-  const folder = style === 'clay' ? 'clay' : 'realistic';
-  if (macroMiniKitCache[folder]) return macroMiniKitCache[folder];
+// Cached lightweight Blender 3D miniature facility models (Realistic only, zero Clay overhead!)
+let macroMiniKitPromise = null;
+export function loadMacroMiniKit() {
+  if (macroMiniKitPromise) return macroMiniKitPromise;
   const loader = new GLTFLoader();
   const keys = ['icp_van', 'decon_tent', 'ambulance'];
-  const p = Promise.all(
+  macroMiniKitPromise = Promise.all(
     keys.map(
       (k) =>
         new Promise((resolve) => {
           loader.load(
-            `/models/${folder}/${k}.glb`,
+            `/models/realistic/${k}.glb`,
             (gltf) => resolve([k, gltf.scene]),
             undefined,
             () => resolve([k, null])
@@ -54,8 +52,21 @@ function loadMacroMiniKit(style) {
     });
     return kit;
   });
-  macroMiniKitCache[folder] = p;
-  return p;
+  return macroMiniKitPromise;
+}
+
+function disposeGroupResources(grp) {
+  if (!grp) return;
+  grp.traverse((child) => {
+    if (child.isSprite && child.material?.map) {
+      child.material.map.dispose();
+      child.material.dispose();
+    } else if (child.isLine && child.geometry) {
+      child.geometry.dispose();
+      child.material?.dispose?.();
+    }
+  });
+  grp.clear();
 }
 
 function buildMini4ColorMatsMesh() {
@@ -267,9 +278,9 @@ export default function CommanderMacroMap({
   onPlaceFacility,
   onPlaceCrisisMarker,
   onSwitchTo3D,
-  rightControlsTop = 104
+  rightControlsTop = 104,
+  paused = false
 }) {
-  const { style } = useSkin();
   const scenarioId = gameStateData?.currentScenario?.id || 'scenario_collapse';
   const difficulty = gameStateData?.difficulty || 'combat';
   const isTrain = difficulty === 'train';
@@ -319,6 +330,8 @@ export default function CommanderMacroMap({
 
   const mountRef = useRef(null);
   const engRef = useRef(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const miniKitRef = useRef({});
   const prevCmdPhaseRef = useRef(cmdPhase);
   const livePropsRef = useRef({
@@ -346,10 +359,10 @@ export default function CommanderMacroMap({
     onSwitchTo3D
   };
 
-  // Load lightweight Blender 3D miniature models (icp_van, decon_tent, ambulance) matching active style
+  // Load lightweight Blender 3D miniature models (icp_van, decon_tent, ambulance)
   useEffect(() => {
     let active = true;
-    loadMacroMiniKit(style).then((kit) => {
+    loadMacroMiniKit().then((kit) => {
       if (!active) return;
       miniKitRef.current = kit || {};
       setMiniKitVer((v) => v + 1);
@@ -357,7 +370,7 @@ export default function CommanderMacroMap({
     return () => {
       active = false;
     };
-  }, [style]);
+  }, []);
 
   // 1. Initialize True Three.js Interactive 3D District Tactical Tabletop
   useEffect(() => {
@@ -375,7 +388,7 @@ export default function CommanderMacroMap({
     const hInit = container.clientHeight || 640;
     const isPortrait = wInit / hInit < 0.9;
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isPortrait ? 1.45 : 1.75));
     renderer.setSize(wInit, hInit);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
@@ -583,6 +596,10 @@ export default function CommanderMacroMap({
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      if (pausedRef.current) {
+        clock.getDelta();
+        return;
+      }
       const dt = Math.min(0.05, clock.getDelta());
       const t = clock.elapsedTime;
 
@@ -857,104 +874,105 @@ export default function CommanderMacroMap({
       eng.zoneGuideGroup.add(hotRing, warmRing, coneMesh);
     }
 
-    // Layer 4B: Placed Real Blender 3D Miniature Facilities (ICP SUV, Yellow Decon Tent, 4-Color Mats, 119 Ambulances!)
-    eng.stationsGroup.clear();
-    const miniKit = miniKitRef.current || {};
+    // Layer 4B: Placed Real Blender 3D Miniature Facilities — ONLY rebuild when placements/kit actually change!
     const posByKey = {};
     Object.entries(placements).forEach(([fKey, rec]) => {
-      if (!rec) return;
-      const meta = FACILITY_META[fKey];
-      if (!meta) return;
-      const wp = pctToWorld(rec.x, rec.y);
-      posByKey[fKey] = wp;
-
-      // In train mode show safety color; in combat/nightmare keep neutral so ZERO spoiler!
-      const colorHex = isTrain ? (rec.danger ? 0xef4444 : rec.optimal ? 0x22c55e : 0xfacc15) : meta.hex;
-      const borderStr = isTrain ? (rec.danger ? '#ef4444' : rec.optimal ? '#4ade80' : '#facc15') : `#${meta.hex.toString(16).padStart(6, '0')}`;
-
-      const station = new THREE.Group();
-      station.position.set(wp.x, 0.22, wp.z);
-      station.userData.stationKey = fKey;
-
-      // Glowing Tactical Halo Ring on Ground
-      const ringRadius = fKey === 'treatment' || fKey === 'staging' ? 6.2 : 5.0;
-      const baseRing = new THREE.Mesh(
-        new THREE.RingGeometry(ringRadius - 0.85, ringRadius, 36),
-        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
-      );
-      baseRing.rotation.x = -Math.PI / 2;
-      station.add(baseRing);
-
-      const baseFill = new THREE.Mesh(
-        new THREE.CircleGeometry(ringRadius - 0.85, 32),
-        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
-      );
-      baseFill.rotation.x = -Math.PI / 2;
-      station.add(baseFill);
-
-      // Instantiate Real Blender 3D Miniature Model (orienting naturally toward Hazard!)
-      const yawToHazard = Math.atan2(hz.x - wp.x, hz.z - wp.z);
-      if (fKey === 'icp' && miniKit.icp_van) {
-        const m = miniKit.icp_van.clone(true);
-        m.scale.setScalar(2.15);
-        m.rotation.y = yawToHazard;
-        station.add(m);
-      } else if (fKey === 'decon' && miniKit.decon_tent) {
-        const m = miniKit.decon_tent.clone(true);
-        m.scale.setScalar(2.05);
-        m.rotation.y = yawToHazard + Math.PI / 2;
-        station.add(m);
-      } else if (fKey === 'treatment') {
-        const mats = buildMini4ColorMatsMesh();
-        mats.rotation.y = yawToHazard;
-        station.add(mats);
-      } else if (fKey === 'staging' && miniKit.ambulance) {
-        [-3.4, 0, 3.4].forEach((ox) => {
-          const amb = miniKit.ambulance.clone(true);
-          amb.scale.setScalar(1.68);
-          amb.position.set(ox, 0, 0);
-          station.add(amb);
-        });
-      } else {
-        // Fallback sleek marker pillar while GLB loads
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.45, 0.45, 6.5, 10),
-          new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.55 })
-        );
-        pole.position.y = 3.25;
-        station.add(pole);
-      }
-
-      const sp = makePillSprite(`${meta.icon} ${meta.short}${isTrain && rec.danger ? ' ⚠️' : ''}`, {
-        bg: meta.bg,
-        fg: '#ffffff',
-        border: borderStr,
-        scaleX: 18,
-        scaleY: 4.3
-      });
-      sp.position.y = 9.4;
-      station.add(sp);
-      eng.stationsGroup.add(station);
+      if (rec) posByKey[fKey] = pctToWorld(rec.x, rec.y);
     });
+    const stRebuildSig = `${site.id}|${placementsKey}|${isTrain ? 1 : 0}|${miniKitVer}`;
+    if (eng.lastStationsSig !== stRebuildSig) {
+      eng.lastStationsSig = stRebuildSig;
+      disposeGroupResources(eng.stationsGroup);
+      const miniKit = miniKitRef.current || {};
+      Object.entries(placements).forEach(([fKey, rec]) => {
+        if (!rec) return;
+        const meta = FACILITY_META[fKey];
+        if (!meta) return;
+        const wp = posByKey[fKey];
 
-    // Logistics dashed routing lines connecting Hazard -> (Decon) -> Treatment -> Staging
-    const addLink = (a, b, hex) => {
-      if (!a || !b) return;
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(a.x, 0.75, a.z),
-        new THREE.Vector3(b.x, 0.75, b.z)
-      ]);
-      const mat = new THREE.LineDashedMaterial({ color: hex, dashSize: 2.8, gapSize: 1.6 });
-      const ln = new THREE.Line(geo, mat);
-      ln.computeLineDistances();
-      eng.stationsGroup.add(ln);
-    };
-    if (posByKey.decon) addLink(hz, posByKey.decon, 0xfb923c);
-    if (posByKey.treatment) addLink(posByKey.decon || hz, posByKey.treatment, 0x4ade80);
-    if (posByKey.treatment && posByKey.staging) addLink(posByKey.treatment, posByKey.staging, 0x38bdf8);
+        const colorHex = isTrain ? (rec.danger ? 0xef4444 : rec.optimal ? 0x22c55e : 0xfacc15) : meta.hex;
+        const borderStr = isTrain ? (rec.danger ? '#ef4444' : rec.optimal ? '#4ade80' : '#facc15') : `#${meta.hex.toString(16).padStart(6, '0')}`;
+
+        const station = new THREE.Group();
+        station.position.set(wp.x, 0.22, wp.z);
+        station.userData.stationKey = fKey;
+
+        const ringRadius = fKey === 'treatment' || fKey === 'staging' ? 6.2 : 5.0;
+        const baseRing = new THREE.Mesh(
+          new THREE.RingGeometry(ringRadius - 0.85, ringRadius, 36),
+          new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+        );
+        baseRing.rotation.x = -Math.PI / 2;
+        station.add(baseRing);
+
+        const baseFill = new THREE.Mesh(
+          new THREE.CircleGeometry(ringRadius - 0.85, 32),
+          new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
+        );
+        baseFill.rotation.x = -Math.PI / 2;
+        station.add(baseFill);
+
+        const yawToHazard = Math.atan2(hz.x - wp.x, hz.z - wp.z);
+        if (fKey === 'icp' && miniKit.icp_van) {
+          const m = miniKit.icp_van.clone(true);
+          m.scale.setScalar(2.15);
+          m.rotation.y = yawToHazard;
+          station.add(m);
+        } else if (fKey === 'decon' && miniKit.decon_tent) {
+          const m = miniKit.decon_tent.clone(true);
+          m.scale.setScalar(2.05);
+          m.rotation.y = yawToHazard + Math.PI / 2;
+          station.add(m);
+        } else if (fKey === 'treatment') {
+          const mats = buildMini4ColorMatsMesh();
+          mats.rotation.y = yawToHazard;
+          station.add(mats);
+        } else if (fKey === 'staging' && miniKit.ambulance) {
+          [-3.4, 0, 3.4].forEach((ox) => {
+            const amb = miniKit.ambulance.clone(true);
+            amb.scale.setScalar(1.68);
+            amb.position.set(ox, 0, 0);
+            station.add(amb);
+          });
+        } else {
+          const pole = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.45, 0.45, 6.5, 10),
+            new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.55 })
+          );
+          pole.position.y = 3.25;
+          station.add(pole);
+        }
+
+        const sp = makePillSprite(`${meta.icon} ${meta.short}${isTrain && rec.danger ? ' ⚠️' : ''}`, {
+          bg: meta.bg,
+          fg: '#ffffff',
+          border: borderStr,
+          scaleX: 18,
+          scaleY: 4.3
+        });
+        sp.position.y = 9.4;
+        station.add(sp);
+        eng.stationsGroup.add(station);
+      });
+
+      const addLink = (a, b, hex) => {
+        if (!a || !b) return;
+        const geo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(a.x, 0.75, a.z),
+          new THREE.Vector3(b.x, 0.75, b.z)
+        ]);
+        const mat = new THREE.LineDashedMaterial({ color: hex, dashSize: 2.8, gapSize: 1.6 });
+        const ln = new THREE.Line(geo, mat);
+        ln.computeLineDistances();
+        eng.stationsGroup.add(ln);
+      };
+      if (posByKey.decon) addLink(hz, posByKey.decon, 0xfb923c);
+      if (posByKey.treatment) addLink(posByKey.decon || hz, posByKey.treatment, 0x4ade80);
+      if (posByKey.treatment && posByKey.staging) addLink(posByKey.treatment, posByKey.staging, 0x38bdf8);
+    }
 
     // Layer 4B-2: Stage-2 Live Ops Animated Rescue Flows, Bottleneck Plates & Spatial Interference Alerts!
-    eng.liveOpsGroup.clear();
+    disposeGroupResources(eng.liveOpsGroup);
     eng.flowParticles = [];
     if (cmdPhase === 'OPS') {
       const addFlowParticles = (a, b, hex, count = 3, speed = 0.22) => {
@@ -1028,49 +1046,52 @@ export default function CommanderMacroMap({
     }
 
     // Layer 4C: Resolved Crisis Action Markers plotted directly onto the 3D Macro Map!
-    eng.crisisMarkersGroup.clear();
-    crisisMarkers.forEach((cm) => {
-      const wp = pctToWorld(cm.x, cm.y);
-      const hex = cm.safe ? 0x10b981 : 0xef4444;
-      const rWorld = Math.max(6, ((cm.radiusPct || 10) / 100) * BOARD_H);
+    if (eng.lastCrisisSig !== crisisKey) {
+      eng.lastCrisisSig = crisisKey;
+      disposeGroupResources(eng.crisisMarkersGroup);
+      crisisMarkers.forEach((cm) => {
+        const wp = pctToWorld(cm.x, cm.y);
+        const hex = cm.safe ? 0x10b981 : 0xef4444;
+        const rWorld = Math.max(6, ((cm.radiusPct || 10) / 100) * BOARD_H);
 
-      const grp = new THREE.Group();
-      grp.position.set(wp.x, 0.4, wp.z);
+        const grp = new THREE.Group();
+        grp.position.set(wp.x, 0.4, wp.z);
 
-      const cordonRing = new THREE.Mesh(
-        new THREE.RingGeometry(rWorld - 0.9, rWorld, 40),
-        new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.82, side: THREE.DoubleSide })
-      );
-      cordonRing.rotation.x = -Math.PI / 2;
-      grp.add(cordonRing);
-      grp.userData.pulseRing = cordonRing;
+        const cordonRing = new THREE.Mesh(
+          new THREE.RingGeometry(rWorld - 0.9, rWorld, 40),
+          new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.82, side: THREE.DoubleSide })
+        );
+        cordonRing.rotation.x = -Math.PI / 2;
+        grp.add(cordonRing);
+        grp.userData.pulseRing = cordonRing;
 
-      const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(rWorld - 0.9, 36),
-        new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
-      );
-      disc.rotation.x = -Math.PI / 2;
-      grp.add(disc);
+        const disc = new THREE.Mesh(
+          new THREE.CircleGeometry(rWorld - 0.9, 36),
+          new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
+        );
+        disc.rotation.x = -Math.PI / 2;
+        grp.add(disc);
 
-      const beacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.35, 0.35, 7.5, 8),
-        new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.6 })
-      );
-      beacon.position.y = 3.75;
-      grp.add(beacon);
+        const beacon = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.35, 0.35, 7.5, 8),
+          new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.6 })
+        );
+        beacon.position.y = 3.75;
+        grp.add(beacon);
 
-      const sp = makePillSprite(`${cm.icon} ${cm.label}`, {
-        sub: `${cm.time}・${cm.sub || ''}`,
-        bg: cm.safe ? 'rgba(6, 78, 59, 0.94)' : 'rgba(127, 29, 29, 0.94)',
-        fg: '#ffffff',
-        border: cm.safe ? '#34d399' : '#f87171',
-        scaleX: 22,
-        scaleY: 4.5
+        const sp = makePillSprite(`${cm.icon} ${cm.label}`, {
+          sub: `${cm.time}・${cm.sub || ''}`,
+          bg: cm.safe ? 'rgba(6, 78, 59, 0.94)' : 'rgba(127, 29, 29, 0.94)',
+          fg: '#ffffff',
+          border: cm.safe ? '#34d399' : '#f87171',
+          scaleX: 22,
+          scaleY: 4.5
+        });
+        sp.position.y = 9.8;
+        grp.add(sp);
+        eng.crisisMarkersGroup.add(grp);
       });
-      sp.position.y = 9.8;
-      grp.add(sp);
-      eng.crisisMarkersGroup.add(grp);
-    });
+    }
   }, [
     site,
     windDeg,

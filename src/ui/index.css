@@ -1,8 +1,6 @@
 /* ==========================================================================
-   AllHazards 3D Art-Style Theme System
-   - realistic (方案一：台灣微縮實景沙盤風)
-   - clay      (方案三：風格化微縮公仔黏土風)
-   Full-Bleed 100dvh 3D Stage + Mobile-First Translucent Floating Glass HUD
+   AllHazards 2.0 — Taiwan Realistic 3D Tactical Mobile-First Theme
+   Full-Bleed 100dvh 3D Stage + Thumb-Zone Ergonomic Translucent Glass HUD
    ========================================================================== */
 
 :root,
@@ -51,53 +49,6 @@ html[data-style="realistic"] {
 
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.42);
   --font-num: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-html[data-skin="clay"],
-html[data-style="clay"] {
-  --bg-app: #231d19;
-  --bg-dark: #231d19;
-  --bg-header: rgba(41, 33, 28, 0.72);
-  --bg-surface: rgba(48, 39, 33, 0.74);
-  --bg-panel: rgba(41, 33, 28, 0.78);
-  --bg-card: rgba(44, 36, 31, 0.88);
-  --bg-card-elevated: rgba(62, 50, 42, 0.9);
-  --bg-subtle: rgba(251, 146, 60, 0.16);
-  --bg-overlay: rgba(28, 22, 18, 0.68);
-
-  /* Warm Frosted Clay Translucent HUD */
-  --hud-bg: rgba(38, 30, 25, 0.72);
-  --hud-bg-strong: rgba(38, 30, 25, 0.84);
-  --hud-pill-bg: rgba(46, 36, 30, 0.74);
-  --hud-border: rgba(254, 215, 170, 0.28);
-  --hud-text: #fff7ed;
-  --hud-text-dim: #fed7aa;
-
-  --border-neon: rgba(251, 146, 60, 0.5);
-  --border-main: rgba(253, 186, 116, 0.34);
-  --border-subtle: rgba(253, 186, 116, 0.18);
-
-  --text-main: #fff7ed;
-  --text-secondary: #ffedd5;
-  --text-dim: #d6b8a2;
-
-  --color-primary: #fb923c;
-  --accent: #fb923c;
-  --accent-fg: #291507;
-  --accent-soft: rgba(251, 146, 60, 0.2);
-
-  --color-red: #ef4444;
-  --color-yellow: #facc15;
-  --color-green: #22c55e;
-  --color-black: #3f3f46;
-  --timer-color: #fff7ed;
-
-  --radius-card: 18px;
-  --radius-btn: 14px;
-  --radius-pill: 999px;
-
-  --shadow-card: 0 10px 28px rgba(24, 14, 8, 0.42);
-  --font-num: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Microsoft JhengHei', sans-serif;
 }
 
 * {
@@ -185,11 +136,17 @@ select {
   font-weight: 800;
   cursor: pointer;
   border: none;
-  transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+  touch-action: manipulation;
+  transition: transform 0.11s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .ah-btn:active:not(:disabled) {
   transform: scale(0.95);
+}
+
+.ah-mobile-cta:active:not(:disabled) {
+  transform: scale(0.97);
+  filter: brightness(1.06);
 }
 
 .ah-btn:disabled {

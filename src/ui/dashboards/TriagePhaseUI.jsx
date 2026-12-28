@@ -3,6 +3,7 @@ import { ScanEye, AlertTriangle, Zap, ChevronRight } from 'lucide-react';
 import { gameState } from '../../core/StateManager';
 import { globalEvents } from '../../core/EventSystem';
 import { useSkin } from '../theme/SkinContext';
+import { LiveVitalWaveform, InteractiveCrtPad } from '../components/SensoryVitalsWidget';
 
 export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId }) {
   const { copy } = useSkin();
@@ -323,16 +324,24 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-          <span
-            className="ah-num"
-            style={{
-              fontSize: '0.9rem',
-              fontWeight: 900,
-              color: 'var(--hud-text)'
-            }}
-          >
-            {readout.value}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flexWrap: 'wrap' }}>
+            <span
+              className="ah-num"
+              style={{
+                fontSize: '0.88rem',
+                fontWeight: 900,
+                color: 'var(--hud-text)'
+              }}
+            >
+              {readout.value}
+            </span>
+            {stepIdx === 1 && (
+              <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
+            )}
+            {stepIdx === 2 && (
+              <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
+            )}
+          </div>
 
           {stepIdx < 3 && (
             <button
@@ -412,14 +421,14 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
               onClick={() => commitTriage(tag.color)}
               className="ah-btn"
               style={{
-                minHeight: '42px',
-                padding: '0.3rem 0.25rem',
+                minHeight: '46px',
+                padding: '0.32rem 0.25rem',
                 flexDirection: 'column',
-                gap: '0px',
+                gap: '1px',
                 backgroundColor: bgMap[tag.color],
                 color: fg,
                 outline: isCurrent ? '2px solid #ffffff' : 'none',
-                boxShadow: '0 3px 10px rgba(0,0,0,0.28)'
+                boxShadow: '0 4px 12px rgba(0,0,0,0.32)'
               }}
             >
               <span style={{ fontSize: '0.84rem', fontWeight: 900, lineHeight: 1.1 }}>{tag.code}・{tag.label}</span>

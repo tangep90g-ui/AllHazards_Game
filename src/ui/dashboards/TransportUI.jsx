@@ -169,6 +169,11 @@ export default function TransportUI({ selectedPatientId }) {
                     {h.etaMin}分
                   </span>
                 </div>
+                {h.specialtyShort && (
+                  <div style={{ fontSize: '0.57rem', fontWeight: 700, color: h.diverting ? '#fca5a5' : '#94a3b8', lineHeight: 1.1 }}>
+                    {h.diverting ? '⚠️滿載減床・待333' : h.specialtyShort}
+                  </div>
+                )}
                 <div className="ah-num" style={{ display: 'flex', gap: '0.35rem', fontSize: '0.62rem', fontWeight: 800 }}>
                   <span style={{ color: redFull ? '#fca5a5' : '#86efac' }}>
                     {h.acceptsRed ? `紅${h.redUsed}/${h.redCap}` : '無紅床'}
@@ -222,11 +227,12 @@ export default function TransportUI({ selectedPatientId }) {
                 className="ah-btn"
                 style={{
                   flex: 1,
-                  minHeight: '40px',
-                  padding: '0.35rem 0.6rem',
+                  minHeight: '44px',
+                  padding: '0.38rem 0.65rem',
                   backgroundColor: !nextVeh ? 'rgba(255,255,255,0.08)' : '#16a34a',
                   color: !nextVeh ? 'var(--hud-text-dim)' : '#ffffff',
-                  fontSize: '0.78rem'
+                  fontSize: '0.8rem',
+                  boxShadow: !nextVeh ? 'none' : '0 4px 12px rgba(22,163,74,0.35)'
                 }}
               >
                 <Ambulance size={15} />

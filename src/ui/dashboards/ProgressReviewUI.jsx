@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { gameState } from '../../core/StateManager';
 import { HistoryService } from '../../services/historyService';
-import { useSkin, SkinSwitchPill } from '../theme/SkinContext';
+import { useSkin } from '../theme/SkinContext';
+import AudioControlPill from '../components/AudioControlPill';
 import { ROLES_ORDER } from '../theme/skinCopy';
 import {
   ArrowLeft,
@@ -355,7 +356,7 @@ export default function ProgressReviewUI({ gameStateData }) {
                 <span>匯出 CSV</span>
               </button>
             )}
-            <SkinSwitchPill />
+            <AudioControlPill compact />
           </div>
         </header>
 

@@ -60,7 +60,7 @@ export default function IntegratedMap({
               style={{
                 position: 'absolute',
                 inset: 0,
-                backgroundImage: `url(${currentScenario?.bgImage || '/bg_collapse.png'})`,
+                backgroundImage: `url(${currentScenario?.bgImage || '/maps/site_collapse.jpg'})`,
                 backgroundSize: 'cover',
                 backgroundPosition: 'center',
                 opacity: 0.42,

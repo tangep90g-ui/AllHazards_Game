@@ -1,4 +1,5 @@
 import { globalEvents } from './EventSystem';
+import { soundEngine } from './SoundEngine';
 import Patient from '../entities/Patient';
 import { HistoryService } from '../services/historyService';
 import patientTemplates from '../assets/data/patient_templates.json';
@@ -55,6 +56,14 @@ const DIFFICULTY_CONFIG = {
     initialCars: 2, // Only 1st branch (91 + 92) at t=0! Must ration & call mutual aid!
     decayMult: 1.2,
     weights: { green: 0.25, yellow: 0.31, red: 0.34, black: 0.10 }
+  },
+  surge: {
+    duration: 240,
+    initialCount: 9,
+    initialCars: 3,
+    decayMult: 1.0,
+    isSurge: true,
+    weights: { green: 0.30, yellow: 0.31, red: 0.31, black: 0.08 }
   }
 };
 
@@ -76,12 +85,15 @@ function createHsinchuHospitals(district) {
       level: '重度級急救責任醫院',
       publicLevel: '重傷專門（紅牌首選）',
       etaMin: isSouth ? 6 : 4,
-      specialty: '重度外傷暨急重症中心',
+      specialty: '重度外傷・神經外科・急重症',
+      specialtyShort: '重外傷・神外',
+      specialtyTags: ['trauma', 'neuro', 'torso', 'airway'],
       redCap: 3,
       redUsed: 0,
       yellowCap: 4,
       yellowUsed: 0,
-      acceptsRed: true
+      acceptsRed: true,
+      diverting: false
     },
     {
       id: 'hosp_mmh_hc',
@@ -91,12 +103,15 @@ function createHsinchuHospitals(district) {
       level: '重度級急救責任醫院',
       publicLevel: '重傷與燒燙傷／婦兒急重症',
       etaMin: isSouth ? 6 : 4,
-      specialty: '重度級急救暨外傷中心',
+      specialty: '重度外傷・燒燙傷・婦兒中心',
+      specialtyShort: '燒燙・嗆傷・兒',
+      specialtyTags: ['trauma', 'burn', 'inhalation', 'peds', 'torso'],
       redCap: 3,
       redUsed: 0,
       yellowCap: 4,
       yellowUsed: 0,
-      acceptsRed: true
+      acceptsRed: true,
+      diverting: false
     },
     {
       id: 'hosp_cgh_hc',
@@ -106,12 +121,15 @@ function createHsinchuHospitals(district) {
       level: '中度級急救責任醫院',
       publicLevel: '可收部分重傷與中度骨折',
       etaMin: isSouth ? 5 : 4,
-      specialty: '中度級急診外傷科',
+      specialty: '中度級急診・胸腹骨外綜合',
+      specialtyShort: '胸腹・骨外綜合',
+      specialtyTags: ['torso', 'ortho', 'general'],
       redCap: 2,
       redUsed: 0,
       yellowCap: 4,
       yellowUsed: 0,
-      acceptsRed: true
+      acceptsRed: true,
+      diverting: false
     },
     {
       id: 'hosp_nanmen',
@@ -121,12 +139,15 @@ function createHsinchuHospitals(district) {
       level: '一般級急救責任醫院',
       publicLevel: '適合黃牌骨折與綠牌輕傷（無重傷床！）',
       etaMin: isSouth ? 5 : 3,
-      specialty: '輕中度外傷分流',
+      specialty: '輕中度外傷分流減壓',
+      specialtyShort: '輕中度分流減壓',
+      specialtyTags: ['minor', 'ortho'],
       redCap: 0,
       redUsed: 0,
       yellowCap: 5,
       yellowUsed: 0,
-      acceptsRed: false
+      acceptsRed: false,
+      diverting: false
     },
     {
       id: 'hosp_tonyen',
@@ -136,12 +157,15 @@ function createHsinchuHospitals(district) {
       level: isSouth ? '跨縣市中度級責任醫院' : '跨縣市重度級責任醫院',
       publicLevel: '市區滿床時的跨縣市重傷分流點！',
       etaMin: isSouth ? 5 : 6,
-      specialty: '跨縣市區域聯防中心',
+      specialty: isSouth ? '苗栗頭份跨轄中度聯防' : '竹北跨轄重度外傷聯防',
+      specialtyShort: isSouth ? '苗栗跨轄聯防' : '竹北重度外傷',
+      specialtyTags: ['trauma', 'torso', 'north'],
       redCap: isSouth ? 2 : 3,
       redUsed: 0,
       yellowCap: 4,
       yellowUsed: 0,
-      acceptsRed: true
+      acceptsRed: true,
+      diverting: false
     }
   ];
 }
@@ -230,12 +254,20 @@ class StateManager {
     });
   }
 
-  resetGame({ difficulty = 'combat', seedMode = 'random', customSeed = null, playerRole = null } = {}) {
+  resetGame({
+    difficulty = 'combat',
+    seedMode = 'random',
+    customSeed = null,
+    playerRole = null,
+    forcedScenarioId = null,
+    gameMode = 'SINGLE'
+  } = {}) {
     if (this.timerId) clearInterval(this.timerId);
     this.vehicleCounter = 1;
     this.aiCounters = { triage: 0, treatment: 0, transport: 0, bedTurnover: 0, noCarWarnCd: 0 };
 
-    const chosenRole = playerRole || this.state?.playerRole || 'TRIAGE';
+    const isChain = gameMode === 'CHAIN';
+    const chosenRole = isChain ? 'COMMANDER' : (playerRole || this.state?.playerRole || 'TRIAGE');
 
     const seedString =
       customSeed ||
@@ -245,7 +277,9 @@ class StateManager {
 
     this.rng = hashSeed(seedString);
     const diffCfg = DIFFICULTY_CONFIG[difficulty] || DIFFICULTY_CONFIG.combat;
-    const scenario = scenarios[Math.floor(this.rng() * scenarios.length)];
+    const scenario =
+      (forcedScenarioId && scenarios.find((s) => s.id === forcedScenarioId)) ||
+      scenarios[Math.floor(this.rng() * scenarios.length)];
     this._buildHsinchuFleetQueues(scenario);
 
     this.scheduledEvents = incidentEvents
@@ -259,16 +293,44 @@ class StateManager {
     const siteCfg = getCommanderSiteConfig(scenario.id);
     const chosenPreset =
       siteCfg.presets[Math.floor(this.rng() * siteCfg.presets.length)] || siteCfg.presets[0];
-    const setupLimitSec = difficulty === 'train' ? null : difficulty === 'nightmare' ? 35 : 50;
+    const setupLimitSec = isChain ? 40 : difficulty === 'train' ? null : difficulty === 'nightmare' ? 35 : 50;
+    const totalDur = isChain ? 180 : diffCfg.duration;
 
     this.state = {
       phase: 'DISPATCH',
+      gameMode: isChain ? 'CHAIN' : 'SINGLE',
       playerRole: chosenRole,
       difficulty,
       seedMode,
       seedString,
-      totalDuration: diffCfg.duration,
-      timeLeft: diffCfg.duration,
+      totalDuration: totalDur,
+      timeLeft: totalDur,
+      surgeWave: diffCfg.isSurge ? 1 : 0,
+      butterfly: {
+        erDiversionFired: false,
+        divertedHospitalName: null,
+        corridorSpeedupActive: false
+      },
+      chainMode: {
+        active: isChain,
+        act: 1,
+        actTimeLeft: 40,
+        actDurations: [40, 45, 45, 50],
+        actRoles: ['COMMANDER', 'TRIAGE', 'TREATMENT', 'TRANSPORT'],
+        actTitles: [
+          '第 1 幕｜指揮官偵查佈局',
+          '第 2 幕｜檢傷官黃金搶灘',
+          '第 3 幕｜處置官重傷穩傷',
+          '第 4 幕｜後送官五院完封'
+        ],
+        actSubtitles: [
+          '依大新竹實景空拍與風向劃設 ICP／除污／處置／集結與 METHANE 初報',
+          '特搜帶出傷患！以 10s-TST＋LSI 精準分級（第 1 幕佈局效果持續生效）',
+          '你分色的重傷進入處置區！派 ALS/BLS 與正確 LSI 穩住休克惡化',
+          '全員就位！控管車人連動、黃綠共乘與五院專科配對完封災情'
+        ],
+        banner: null
+      },
       commander: {
         phase: 'SETUP', // 'SETUP' (Macro 0-patient recon/build) -> 'OPS' (Meso 3D live ops)
         macroMapOpen: true,
@@ -383,7 +445,10 @@ class StateManager {
         zonePlacements: {}, // { action_icp: { zone, optimal }, ... }
         bottleneckSec: 0,
         balancedSec: 0,
-        staffAdjustCount: 0
+        staffAdjustCount: 0,
+        // Greater Hsinchu 5-Hospital Clinical Specialty Matching
+        specialtyMatches: 0,
+        specialtyTotal: 0
       },
       careerXp: this.getCareerXp(),
       playerCallsign: HistoryService.getActivePlayer(),
@@ -394,17 +459,118 @@ class StateManager {
     this.emitUpdate();
   }
 
-  setLaunchOptions({ difficulty, seedMode, playerRole }) {
-    if (playerRole && !difficulty && !seedMode) {
+  setLaunchOptions({ difficulty, seedMode, playerRole, forcedScenarioId, gameMode } = {}) {
+    if (playerRole && !difficulty && !seedMode && !forcedScenarioId && !gameMode) {
       this.state.playerRole = playerRole;
+      this.state.gameMode = 'SINGLE';
+      if (this.state.chainMode) this.state.chainMode.active = false;
       this.emitUpdate();
       return;
     }
     this.resetGame({
       difficulty: difficulty || this.state.difficulty,
       seedMode: seedMode || this.state.seedMode,
-      playerRole: playerRole || this.state.playerRole
+      playerRole: playerRole || this.state.playerRole,
+      forcedScenarioId: forcedScenarioId || (difficulty || gameMode ? this.state.currentScenario?.id : null),
+      gameMode: gameMode || this.state.gameMode || 'SINGLE'
     });
+  }
+
+  _evaluateHospitalSpecialtyMatch(patient, hosp) {
+    const tid = patient.templateId || '';
+    const trueColor = patient.trueTriageStatus;
+    if (trueColor === 'black') return { bonus: 0, label: null };
+
+    if ((tid === 'Y_BURN_MOD' || tid === 'R_INHALATION_TACHYPNEA') && hosp.id === 'hosp_mmh_hc') {
+      return { bonus: 90, label: '馬偕燒燙／嗆傷專科配對 +90' };
+    }
+    if (tid === 'R_TBI_CONFUSED' && hosp.id === 'hosp_ntuh_hc') {
+      return { bonus: 90, label: '臺大神經外科專科配對 +90' };
+    }
+    if (
+      (tid === 'R_FEMORAL_BLEED' || tid === 'R_TORSO_SHOCK' || tid === 'R_AIRWAY_OBSTRUCTED') &&
+      (hosp.id === 'hosp_ntuh_hc' || hosp.id === 'hosp_mmh_hc' || hosp.id === 'hosp_tonyen')
+    ) {
+      return { bonus: 65, label: `${hosp.shortName}重度創傷中心配對 +65` };
+    }
+    if ((trueColor === 'green' || tid === 'Y_TIBIA' || tid === 'Y_SPINE') && hosp.id === 'hosp_nanmen') {
+      return { bonus: 65, label: '南門輕中度分流減壓配對 +65' };
+    }
+    return { bonus: 0, label: null };
+  }
+
+  advanceChainAct(manual = false) {
+    const cm = this.state.chainMode;
+    if (!cm || !cm.active) return;
+
+    if (cm.act >= 4) {
+      this.finishMatch();
+      return;
+    }
+
+    const nextAct = cm.act + 1;
+    const nextRole = cm.actRoles[nextAct - 1];
+    cm.act = nextAct;
+    cm.actTimeLeft = cm.actDurations[nextAct - 1] || 45;
+    this.state.playerRole = nextRole;
+    this.state.commander.macroMapOpen = false;
+
+    // Ensure rich, engaging handoff patients at each Act transition!
+    if (nextAct === 3) {
+      // Entering TREATMENT: ensure remaining untriaged get tagged quickly & at least 2 active Red/Yellow exist
+      this.state.patients.forEach((p) => {
+        if (!p.transported && p.status === 'unknown') {
+          p.status = p.trueTriageStatus;
+          p.lastExpectedStatus = p.trueTriageStatus;
+        }
+      });
+      const needTreat = this.state.patients.filter(
+        (p) => !p.transported && !p.isStabilized && p.hp > 0 && (p.status === 'red' || p.status === 'yellow')
+      );
+      if (needTreat.length < 2) {
+        this.spawnPatients(2);
+        this.state.patients.slice(-2).forEach((p) => {
+          p.status = p.trueTriageStatus;
+          p.lastExpectedStatus = p.trueTriageStatus;
+        });
+      }
+    } else if (nextAct === 4) {
+      // Entering TRANSPORT: make sure patients are ready on mats + ensure at least 2 parked ambulances!
+      const parked = this.state.vehicles.filter((v) => !v.departed && !v.boarding && !v.arriving);
+      if (parked.length < 2) {
+        this._spawnNextCityUnit(true);
+      }
+      const readyEvac = this.state.patients.filter(
+        (p) => !p.transported && !p.boardingVehicleId && p.status !== 'black' && p.status !== 'unknown'
+      );
+      if (readyEvac.length < 3) {
+        this.spawnPatients(2);
+        this.state.patients.slice(-2).forEach((p) => {
+          p.status = p.trueTriageStatus;
+          p.lastExpectedStatus = p.trueTriageStatus;
+          p.isStabilized = true;
+        });
+      }
+    }
+
+    cm.banner = {
+      act: nextAct,
+      role: nextRole,
+      title: cm.actTitles[nextAct - 1],
+      subtitle: cm.actSubtitles[nextAct - 1],
+      ts: Date.now()
+    };
+    this.state.score += manual ? 120 : 80;
+    soundEngine.playActFanfare();
+    this._recalcCoupledManpower();
+    this.emitUpdate();
+
+    setTimeout(() => {
+      if (this.state.chainMode?.banner && Date.now() - this.state.chainMode.banner.ts >= 2800) {
+        this.state.chainMode.banner = null;
+        this.emitUpdate();
+      }
+    }, 3000);
   }
 
   _recalcCoupledManpower() {
@@ -756,6 +922,7 @@ class StateManager {
     }
 
     this._recalcCommanderSpatialState();
+    soundEngine.playPlaceFacility();
     this.emitUpdate();
   }
 
@@ -785,6 +952,7 @@ class StateManager {
     if (hospital333 && this.state.metrics.hospitalCommsCalled === 0) {
       this.state.metrics.hospitalCommsCalled += 1;
       this.state.hospitals.forEach((h) => {
+        h.diverting = false;
         if (h.acceptsRed) h.redCap += 2;
         h.yellowCap += 2;
       });
@@ -886,6 +1054,12 @@ class StateManager {
     this.state.patients = newPatients;
     this._recalcCoupledManpower();
 
+    // In CHAIN mode Act 1 -> immediately advance into Act 2 (TRIAGE) on the same live disaster!
+    if (this.state.chainMode?.active && this.state.chainMode.act === 1) {
+      this.advanceChainAct(!autoTimedOut);
+      return;
+    }
+
     globalEvents.emit('INCIDENT_EVENT', {
       name: autoTimedOut ? '⏱️ 建置時限屆滿・先遣隊進入熱區' : '🚀 搜救動員開始（進入階段 2 實戰）',
       publicName: '搜救組進入現場救出傷患！',
@@ -917,6 +1091,9 @@ class StateManager {
       this.state.commander.setupElapsedSec += 1;
       if (this.state.commander.setupTimeLeft !== null) {
         this.state.commander.setupTimeLeft -= 1;
+        if (this.state.chainMode?.active) {
+          this.state.chainMode.actTimeLeft = Math.max(0, this.state.commander.setupTimeLeft);
+        }
         if (this.state.commander.setupTimeLeft <= 0) {
           this.launchCommanderRescue(true);
           return;
@@ -924,6 +1101,15 @@ class StateManager {
       }
       this.emitUpdate();
       return;
+    }
+
+    // CHAIN Mode Act 2 / 3 / 4 Countdown & Seamless Relay Handoff!
+    if (this.state.chainMode?.active && this.state.chainMode.act >= 2) {
+      this.state.chainMode.actTimeLeft -= 1;
+      if (this.state.chainMode.actTimeLeft <= 0) {
+        this.advanceChainAct(false);
+        return;
+      }
     }
 
     // Commander Stage 2 (OPS): relocation cooldown, contamination halt & dynamic Phase-2 Wind Shift!
@@ -1069,15 +1255,60 @@ class StateManager {
           }
           if (role === 'COMMANDER' && evt.choices) {
             this.state.activeCrisis = evt;
+            soundEngine.playCrisisAlert();
           } else {
             globalEvents.emit('INCIDENT_EVENT', evt);
           }
         }
       });
 
-      const streamInterval = role === 'TREATMENT' || role === 'TRANSPORT' ? 24 : 34;
-      if (this.state.timeLeft > 18 && this.state.timeLeft % streamInterval === 0) {
-        this.spawnPatients(role === 'COMMANDER' ? 2 : 1);
+      // Butterfly Effect #1: Skipping Hospital 333 causes real mid-match ER Red-Bed Diversion!
+      const elapsedForButterfly = Math.max(0, this.state.totalDuration - this.state.timeLeft);
+      if (
+        !this.state.butterfly?.erDiversionFired &&
+        this.state.metrics.hospitalCommsCalled === 0 &&
+        elapsedForButterfly >= Math.round(this.state.totalDuration * 0.42) &&
+        (role === 'TRANSPORT' || role === 'COMMANDER' || this.state.chainMode?.active)
+      ) {
+        this.state.butterfly.erDiversionFired = true;
+        const targetHosp = this.state.hospitals.find((h) => h.id === 'hosp_mmh_hc' || h.id === 'hosp_cgh_hc');
+        if (targetHosp && targetHosp.redCap > 1) {
+          targetHosp.redCap -= 1;
+          targetHosp.diverting = true;
+          this.state.butterfly.divertedHospitalName = targetHosp.shortName;
+          soundEngine.playCrisisAlert();
+          globalEvents.emit('INCIDENT_EVENT', {
+            name: `🦋 蝴蝶效應：${targetHosp.shortName} 急診滿載減床`,
+            publicName: `${targetHosp.shortName} 急診滿載暫減紅床！`,
+            description: `因尚未通報醫院 333 啟動大量傷病患動員，${targetHosp.shortName} 紅床暫減 1 床！立即點擊「擴床／醫院 333」即可解除並擴充床位！`,
+            publicDescription: `還沒通知醫院開 333 動員，${targetHosp.shortName} 紅床變少了！快按「擴床」解除！`,
+            type: 'WARNING',
+            value: 0
+          });
+        }
+      }
+
+      // Endless Surge Mode: Escalating Casualty Waves every 26 seconds!
+      if (diffCfg.isSurge && this.state.timeLeft > 15 && elapsedForButterfly > 0 && elapsedForButterfly % 26 === 0) {
+        this.state.surgeWave = (this.state.surgeWave || 1) + 1;
+        const waveSize = Math.min(4, 2 + Math.floor(this.state.surgeWave / 2));
+        this.spawnPatients(waveSize);
+        const waveBonus = 120 * this.state.surgeWave;
+        this.state.score += waveBonus;
+        soundEngine.playRadioSquelch();
+        globalEvents.emit('INCIDENT_EVENT', {
+          name: `⚡ 無盡湧入・第 ${this.state.surgeWave} 波（+${waveSize} 名傷患）`,
+          publicName: `第 ${this.state.surgeWave} 波傷患湧入現場！`,
+          description: `挺過前一波救援獲得 +${waveBonus} 分！第 ${this.state.surgeWave} 波共 ${waveSize} 名傷患陸續送達！`,
+          publicDescription: `進入第 ${this.state.surgeWave} 波挑戰（+${waveBonus}），新傷患抵達！`,
+          type: 'WARNING',
+          value: waveBonus
+        });
+      } else {
+        const streamInterval = role === 'TREATMENT' || role === 'TRANSPORT' ? 24 : 34;
+        if (this.state.timeLeft > 18 && this.state.timeLeft % streamInterval === 0) {
+          this.spawnPatients(role === 'COMMANDER' ? 2 : 1);
+        }
       }
 
       Object.keys(this.state.skillsCooldown).forEach((key) => {
@@ -1151,8 +1382,8 @@ class StateManager {
       }
     }
 
-    // Patient physiology, coupled mat-care & treatment loop
-    const cmdOps = role === 'COMMANDER' ? this.state.commander : null;
+    // Patient physiology, coupled mat-care & treatment loop (CHAIN mode inherits Act-1 Commander spatial layout!)
+    const cmdOps = (role === 'COMMANDER' || this.state.chainMode?.active) && this.state.commander?.phase === 'OPS' ? this.state.commander : null;
     const hasOptimalTreatment = cmdOps
       ? Boolean(cmdOps.placements.treatment && !cmdOps.placements.treatment.danger)
       : this.state.tacticalAssets.some((a) => a.type === 'action_setup_treatment');
@@ -1245,6 +1476,8 @@ class StateManager {
     });
 
     const allDone =
+      !diffCfg.isSurge &&
+      !this.state.chainMode?.active &&
       this.state.patients.length > 0 &&
       this.state.incomingMutualAid.length === 0 &&
       this.scheduledEvents.every((e) => e.fired) &&
@@ -1261,7 +1494,7 @@ class StateManager {
   _tickAiTeammates() {
     const role = this.state.playerRole;
     const alloc = this.state.staffAllocation;
-    const cmdOps = role === 'COMMANDER' ? this.state.commander : null;
+    const cmdOps = (role === 'COMMANDER' || this.state.chainMode?.active) && this.state.commander?.phase === 'OPS' ? this.state.commander : null;
     const hasIcp = cmdOps
       ? Boolean(cmdOps.placements.icp && !cmdOps.placements.icp.danger)
       : this.state.tacticalAssets.some((a) => a.type === 'action_icp');
@@ -1421,7 +1654,11 @@ class StateManager {
         );
       }
     }
+    if (this.state.activeCrisis) {
+      soundEngine.playCrisisAlert();
+    }
     this.state.phase = 'AFTER_ACTION_REPORT';
+    soundEngine.setMusicState((this.state.metrics.avoidableDeaths || 0) === 0 ? 'AAR_WIN' : 'AAR_SOLEMN', 0);
     const earnedXp = Math.max(50, Math.round(Math.max(0, this.state.score) / 12));
     this.state.earnedXp = earnedXp;
     this.state.careerXp = this.addCareerXp(earnedXp);
@@ -1502,6 +1739,7 @@ class StateManager {
     });
 
     p.hp = Math.min(100, p.hp + 30);
+    soundEngine.playLsi('kit');
     this.state.score += isSmart ? 70 : 15;
     if (p.hp >= 100) {
       p.hp = 100;
@@ -1785,9 +2023,13 @@ class StateManager {
       }
     ];
     cmd.pendingCrisisDeployment = null;
+    if (pending.crisisId === 'evt_stadium_surge' && safe && this.state.butterfly) {
+      this.state.butterfly.corridorSpeedupActive = true;
+    }
 
     const delta = safe ? 100 : -60;
     this.state.score += delta;
+    soundEngine.playPlaceFacility();
 
     globalEvents.emit('INCIDENT_EVENT', {
       name: safe ? `✓ 已部署【${pending.label}】` : `⚠️ 【${pending.label}】位置警示`,
@@ -1808,6 +2050,7 @@ class StateManager {
     p.treatmentLog = p.treatmentLog || [];
 
     if (lsiType === 'airway') {
+      soundEngine.playLsi('airway');
       const needed = p.vitals.resp === 0 || p.vitals.initialApnea;
       const wasUnopened = !p.vitals.airwayOpened;
       const resumed = p.openAirway();
@@ -1826,6 +2069,7 @@ class StateManager {
     }
 
     if (lsiType === 'tourniquet') {
+      soundEngine.playLsi('tourniquet');
       const needed = Boolean(p.vitals.hasLimbBleed);
       const wrongSiteTorso = Boolean(p.vitals.hasTorsoBleed);
       if (needed) {
@@ -1857,6 +2101,7 @@ class StateManager {
     }
 
     if (lsiType === 'pressure') {
+      soundEngine.playLsi('pressure');
       const needed = Boolean(p.vitals.hasTorsoBleed);
       if (needed) {
         const applied = p.applyPressureDressing();
@@ -1959,6 +2204,7 @@ class StateManager {
     } else {
       this.state.combo = 0;
     }
+    soundEngine.playTriageTag(newIsCorrect, this.state.combo);
 
     const comboBonus = newIsCorrect && this.state.combo >= 3 ? Math.min(120, (this.state.combo - 2) * 30) : 0;
     const lsiPenalty = lsiOmissionReason ? -60 : 0;
@@ -2102,6 +2348,7 @@ class StateManager {
         });
         this.state.metrics.megaphoneEvacCount += collected;
         this.state.lastMegaphoneTs = Date.now();
+        soundEngine.playMegaphone();
         const bonus = collected * 60;
         this.state.score += bonus;
         this._recalcCoupledManpower();
@@ -2127,6 +2374,7 @@ class StateManager {
         this.state.metrics.hospitalCommsCalled += 1;
         this.state.skillsCooldown.hosp_comms = 26;
         this.state.hospitals.forEach((h) => {
+          h.diverting = false;
           if (h.acceptsRed) h.redCap += 2;
           h.yellowCap += 2;
         });
@@ -2387,8 +2635,21 @@ class StateManager {
       vehicleScore += (passengerObjs.length - 1) * 70; // Carpool efficiency bonus!
     }
 
+    let specialtyBonusTotal = 0;
+    const specialtyLabels = [];
+
     passengerObjs.forEach((p) => {
       const trueColor = p.trueTriageStatus;
+      const specMatch = this._evaluateHospitalSpecialtyMatch(p, hosp);
+      if (trueColor !== 'black') {
+        this.state.metrics.specialtyTotal += 1;
+        if (specMatch.bonus > 0) {
+          this.state.metrics.specialtyMatches += 1;
+          specialtyBonusTotal += specMatch.bonus;
+          if (specMatch.label) specialtyLabels.push(specMatch.label);
+        }
+      }
+
       if (trueColor === 'red') {
         vehicleScore += p.isStabilized ? 460 : 340;
         if (v.level === 'ALS') vehicleScore += 90; // 91 ALS escort bonus
@@ -2424,25 +2685,27 @@ class StateManager {
       this.state.metrics.evacuatedCount += 1;
     });
 
-    const totalDelta = vehicleScore + overloadPenalty + orderPenalty;
+    const totalDelta = vehicleScore + specialtyBonusTotal + overloadPenalty + orderPenalty;
     const netScore = byAi ? Math.round(totalDelta * 0.55) : totalDelta;
     this.state.score += netScore;
 
     // Realistic boarding phase (3s + spatial interference penalty) BEFORE ambulance closes doors and pulls out!
     const extraPassengers = Math.max(0, passengerObjs.length - 1);
-    const boardExtra = this.state.playerRole === 'COMMANDER' ? (this.state.commander?.interference?.boardExtraSec || 0) : 0;
-    const baseTurnaround = Math.round((hosp.etaMin || 4) * 3.8 * (1 + extraPassengers * 0.15)) + extraPassengers * 2 + boardExtra;
+    const boardExtra = (this.state.playerRole === 'COMMANDER' || this.state.chainMode?.active) ? (this.state.commander?.interference?.boardExtraSec || 0) : 0;
+    const corridorBoost = this.state.butterfly?.corridorSpeedupActive ? 0.75 : 1.0;
+    const baseTurnaround = Math.round(((hosp.etaMin || 4) * 3.8 * (1 + extraPassengers * 0.15) + extraPassengers * 2 + boardExtra) * corridorBoost);
     v.boarding = true;
     v.boardingSec = 3 + boardExtra;
     v.boardingPatients = passengerObjs.map((p) => p.id);
     v.departed = false;
     v.arriving = false;
-    v.returnInSec = hasStaging ? Math.max(9, baseTurnaround - 4) : baseTurnaround;
+    v.returnInSec = hasStaging ? Math.max(8, baseTurnaround - 4) : Math.max(8, baseTurnaround);
     v.carryingMinorOnly = allMinor;
     v.destHospitalShort = hosp.shortName || hosp.name;
     v.departTimestamp = this._formatElapsedTimestamp();
 
     this._recalcCoupledManpower();
+    soundEngine.playSirenPass();
 
     this.state.dispatchHistory.push({
       time: v.departTimestamp,
@@ -2452,12 +2715,13 @@ class StateManager {
       count: passengerObjs.length,
       colors: passengerObjs.map((p) => p.status),
       carsLeft: this.state.manpower.parkedCars,
-      emtsLeft: this.state.manpower.onSceneEmts
+      emtsLeft: this.state.manpower.onSceneEmts,
+      specialtyNote: specialtyLabels[0] || null
     });
 
     if (!byAi) {
-      let coachingTitle = '救護車分流發車';
-      let coachingDesc = `【${v.callsign}】載送 ${passengerObjs.length} 名傷患往${v.destHospitalShort}（現場剩 ${this.state.manpower.parkedCars} 車 / ${this.state.manpower.onSceneEmts} 名救護員）`;
+      let coachingTitle = specialtyLabels.length > 0 ? `✓ 專科分流精準（${v.destHospitalShort}）` : '救護車分流發車';
+      let coachingDesc = `【${v.callsign}】載送 ${passengerObjs.length} 名傷患往${v.destHospitalShort}${specialtyLabels.length > 0 ? `｜${specialtyLabels[0]}` : ''}（現場剩 ${this.state.manpower.parkedCars} 車 / ${this.state.manpower.onSceneEmts} 名救護員）`;
 
       if (orderPenalty < 0) {
         coachingTitle = '⚠️ 優先序失當（紅傷仍在等車）';
@@ -2486,6 +2750,8 @@ class StateManager {
   getState() {
     return {
       ...this.state,
+      chainMode: this.state.chainMode ? { ...this.state.chainMode } : null,
+      butterfly: this.state.butterfly ? { ...this.state.butterfly } : null,
       commander: this.state.commander
         ? {
             ...this.state.commander,

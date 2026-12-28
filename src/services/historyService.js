@@ -10,6 +10,29 @@ const KNOWN_PLAYERS_KEY = 'allhazards_known_callsigns';
 
 const PRIORITY_RANK = { red: 3, yellow: 2, green: 1, black: 0 };
 
+export const SCENARIO_CATALOG_IDS = [
+  { id: 'scenario_collapse', short: '光復倒塌' },
+  { id: 'scenario_train', short: '千甲出軌' },
+  { id: 'scenario_chemical', short: '竹科化災' },
+  { id: 'scenario_stadium', short: '體育館推擠' },
+  { id: 'scenario_pileup', short: '香山國3連環' }
+];
+
+export const RESCUE_BADGES = [
+  { id: 'zero_death', icon: '🏥', name: '零死神醫', desc: '單局 0 可避免死亡且綜合指數 ≥ 80' },
+  { id: 'fast_10s', icon: '⚡', name: '十秒快手', desc: '檢傷官平均判定 ≤ 10 秒/人' },
+  { id: 'lsi_master', icon: '🩸', name: '救命止血師', desc: '單局執行 ≥ 2 次關鍵 LSI 處置' },
+  { id: 'zero_mistake', icon: '🎯', name: '零誤判檢傷', desc: '檢傷官 100% 精準且 0 低估' },
+  { id: 'storm_ic', icon: '💨', name: '風暴指揮官', desc: '指揮官挺過風向突變達 A 級以上' },
+  { id: 'zero_interference', icon: '📐', name: '零干涉佈局', desc: '指揮官零動線干涉且零 Critical Fail' },
+  { id: 'carpool_king', icon: '🚑', name: '共乘調度王', desc: '單局完成 ≥ 2 次黃綠／綠傷共乘' },
+  { id: 'mutual_aid_hero', icon: '📻', name: '跨轄聯防王', desc: '啟動竹縣／苗栗跨轄支援完賽' },
+  { id: 'specialty_match', icon: '🩺', name: '專科分流大師', desc: '單局達成 ≥ 3 次大新竹五院專科配對' },
+  { id: 'chain_clear', icon: '🔥', name: '四職接力英雄', desc: '完成一局「全災害四職接力戰役」' },
+  { id: 'surge_survivor', icon: '🌊', name: '無盡湧入戰神', desc: '「無盡湧入」模式挺過 ≥ 4 波傷患潮' },
+  { id: 'hsinchu_all_clear', icon: '🏆', name: '大新竹全區制霸', desc: '大新竹 5 大實景場址皆取得 ≥ 1 星' }
+];
+
 export const ROLE_RUBRIC_AXES = {
   TRIAGE: [
     { key: 'triage', label: '分級精準', sub: '低估重罰・準確率' },
@@ -536,6 +559,15 @@ export const HistoryService = {
       notes.push('全場零可避免死亡，檢傷與後送節奏穩健！');
     }
 
+    const decSecs = state.metrics?.triageDecisionSecs || [];
+    const avgTriageSec =
+      decSecs.length > 0 ? Math.round(decSecs.reduce((s, v) => s + v, 0) / decSecs.length) : null;
+    const cmd = state.commander || {};
+    const zeroInterference =
+      state.playerRole === 'COMMANDER' &&
+      (cmd.interference?.issues?.length || 0) === 0 &&
+      (cmd.criticalFails?.length || 0) === 0;
+
     const record = {
       id: `REC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toISOString(),
@@ -548,11 +580,20 @@ export const HistoryService = {
       }),
       player,
       role: state.playerRole || 'TRIAGE',
+      gameMode: state.gameMode || 'SINGLE',
       difficulty: state.difficulty || 'combat',
+      surgeWave: state.surgeWave || 0,
       seedString: state.seedString || '',
       scenarioId: scenario.id || 'scenario_collapse',
       scenarioTitle: scenario.title || '重大災害事件',
       rawScore: state.score || 0,
+      lsiPerformed: state.metrics?.lsiPerformed || 0,
+      carpoolCount: state.metrics?.carpoolCount || 0,
+      mutualAidCalled: state.metrics?.mutualAidCalled || 0,
+      specialtyMatches: state.metrics?.specialtyMatches || 0,
+      avgTriageSec,
+      windShifted: Boolean(cmd.windShifted),
+      zeroInterference,
       ...evalResult,
       notes
     };
@@ -662,6 +703,71 @@ export const HistoryService = {
     };
   },
 
+  /**
+   * 20-Stage Star Medal Book (5 Scenarios x 4 Roles) & 12 Unlockable Rescue Badges
+   */
+  getMedalBookAndBadges(playerFilter = 'ALL') {
+    const all = this.getAllRecords();
+    const records = playerFilter === 'ALL' ? all : all.filter((r) => r.player === playerFilter);
+    const roles = ['COMMANDER', 'TRIAGE', 'TREATMENT', 'TRANSPORT'];
+
+    const starMatrix = {};
+    SCENARIO_CATALOG_IDS.forEach((sc) => {
+      starMatrix[sc.id] = { COMMANDER: 0, TRIAGE: 0, TREATMENT: 0, TRANSPORT: 0 };
+    });
+
+    const calcStars = (mastery) => (mastery >= 88 ? 3 : mastery >= 75 ? 2 : mastery >= 55 ? 1 : 0);
+
+    records.forEach((r) => {
+      const s = calcStars(r.mastery || 0);
+      if (!starMatrix[r.scenarioId]) return;
+      if (r.gameMode === 'CHAIN') {
+        // Completing a 4-Act CHAIN run credits stars across all 4 roles for that scenario!
+        roles.forEach((rk) => {
+          starMatrix[r.scenarioId][rk] = Math.max(starMatrix[r.scenarioId][rk], s);
+        });
+      } else if (starMatrix[r.scenarioId][r.role] !== undefined) {
+        starMatrix[r.scenarioId][r.role] = Math.max(starMatrix[r.scenarioId][r.role], s);
+      }
+    });
+
+    let earnedStars = 0;
+    let clearedScenarios = 0;
+    SCENARIO_CATALOG_IDS.forEach((sc) => {
+      let scMax = 0;
+      roles.forEach((rk) => {
+        const val = starMatrix[sc.id][rk] || 0;
+        earnedStars += val;
+        if (val > scMax) scMax = val;
+      });
+      if (scMax >= 1) clearedScenarios += 1;
+    });
+
+    const unlocked = new Set();
+    records.forEach((r) => {
+      if ((r.avoidableDeaths || 0) === 0 && (r.mastery || 0) >= 80) unlocked.add('zero_death');
+      if (r.role === 'TRIAGE' && typeof r.avgTriageSec === 'number' && r.avgTriageSec <= 10) unlocked.add('fast_10s');
+      if ((r.lsiPerformed || 0) >= 2) unlocked.add('lsi_master');
+      if (r.role === 'TRIAGE' && (r.accuracyPct || 0) >= 100 && (r.undertriagedCount || 0) === 0) unlocked.add('zero_mistake');
+      if (r.role === 'COMMANDER' && r.windShifted && (r.mastery || 0) >= 80) unlocked.add('storm_ic');
+      if (r.zeroInterference) unlocked.add('zero_interference');
+      if ((r.carpoolCount || 0) >= 2) unlocked.add('carpool_king');
+      if ((r.mutualAidCalled || 0) >= 1) unlocked.add('mutual_aid_hero');
+      if ((r.specialtyMatches || 0) >= 3) unlocked.add('specialty_match');
+      if (r.gameMode === 'CHAIN') unlocked.add('chain_clear');
+      if ((r.surgeWave || 0) >= 4) unlocked.add('surge_survivor');
+    });
+    if (clearedScenarios >= SCENARIO_CATALOG_IDS.length) unlocked.add('hsinchu_all_clear');
+
+    return {
+      starMatrix,
+      earnedStars,
+      maxStars: SCENARIO_CATALOG_IDS.length * roles.length * 3,
+      badges: RESCUE_BADGES.map((b) => ({ ...b, unlocked: unlocked.has(b.id) })),
+      unlockedCount: unlocked.size
+    };
+  },
+
   exportCsv(records) {
     const headers = [
       '演練時間',
@@ -695,7 +801,7 @@ export const HistoryService = {
       r.dimensions?.resource ?? '',
       r.dimensions?.survival ?? '',
       r.avoidableDeaths ?? 0,
-      `"${(r.notes || []).join('；').replace(/"/g, '""')}"`
+      `"${(r.notes || []).join('；').replaceAll('"', '""')}"`
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');

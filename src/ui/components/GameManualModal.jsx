@@ -1,6 +1,5 @@
 import React from 'react';
-import { BookOpen, ShieldAlert, HeartPulse, Ambulance, X, Palette } from 'lucide-react';
-import { SkinSwitchPill } from '../theme/SkinContext';
+import { BookOpen, ShieldAlert, HeartPulse, Ambulance, X } from 'lucide-react';
 
 export default function GameManualModal({ onClose }) {
   return (
@@ -46,26 +45,6 @@ export default function GameManualModal({ onClose }) {
           >
             <X size={18} />
           </button>
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '0.45rem',
-            padding: '0.55rem 0.72rem',
-            borderRadius: 'var(--radius-btn)',
-            backgroundColor: 'rgba(0,0,0,0.22)',
-            border: '1px solid var(--border-subtle)'
-          }}
-        >
-          <span style={{ fontSize: '0.76rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
-            <Palette size={15} color="var(--accent)" />
-            隨時切換 3D 畫面風格（不中斷進度）：
-          </span>
-          <SkinSwitchPill size="segmented" />
         </div>
 
         <section

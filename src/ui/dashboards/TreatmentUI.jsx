@@ -3,6 +3,7 @@ import { gameState } from '../../core/StateManager';
 import { globalEvents } from '../../core/EventSystem';
 import { useSkin } from '../theme/SkinContext';
 import { HeartPulse, Activity, ShieldCheck, UserCheck, Droplets, Zap, ArrowUpCircle } from 'lucide-react';
+import { LiveVitalWaveform } from '../components/SensoryVitalsWidget';
 
 export default function TreatmentUI({ selectedPatientId, setSelectedPatientId }) {
   const { copy } = useSkin();
@@ -137,7 +138,8 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
             </span>
           </div>
 
-          <div className="ah-num" style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.68rem', fontWeight: 800, flexShrink: 0, color: 'var(--hud-text)' }}>
+          <div className="ah-num" style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', fontSize: '0.68rem', fontWeight: 800, flexShrink: 0, color: 'var(--hud-text)' }}>
+            <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="ecg" compact />
             <span>🫁{sel.vitals.resp}</span>
             <span>✋{sel.vitals.crt}s</span>
             <span>🧠{mentalLabel}</span>
@@ -290,11 +292,11 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
                 onClick={() => gameState.assignEmtByType(sel.id, 'ALS')}
                 className="ah-btn"
                 style={{
-                  minHeight: '38px',
+                  minHeight: '42px',
                   padding: '0 0.4rem',
                   backgroundColor: idleAlsCount > 0 ? '#d97706' : 'rgba(255,255,255,0.06)',
                   color: idleAlsCount > 0 ? '#ffffff' : 'var(--hud-text-dim)',
-                  fontSize: '0.72rem'
+                  fontSize: '0.74rem'
                 }}
               >
                 <UserCheck size={13} />
@@ -306,11 +308,11 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
                 onClick={() => gameState.assignEmtByType(sel.id, 'BLS')}
                 className="ah-btn"
                 style={{
-                  minHeight: '38px',
+                  minHeight: '42px',
                   padding: '0 0.4rem',
                   backgroundColor: idleBlsCount > 0 ? '#0284c7' : 'rgba(255,255,255,0.06)',
                   color: idleBlsCount > 0 ? '#ffffff' : 'var(--hud-text-dim)',
-                  fontSize: '0.72rem'
+                  fontSize: '0.74rem'
                 }}
               >
                 <UserCheck size={13} />

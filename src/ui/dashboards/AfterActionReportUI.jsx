@@ -2,9 +2,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { gameState } from '../../core/StateManager';
 import { LeaderboardService } from '../../services/leaderboardService';
 import { supabase } from '../../services/supabaseClient';
-import { useSkin, SkinSwitchPill } from '../theme/SkinContext';
+import { useSkin } from '../theme/SkinContext';
 import { explainStartPath, ROLES_ORDER } from '../theme/skinCopy';
 import { getCareerRank } from './DispatchMapUI';
+import AudioControlPill from '../components/AudioControlPill';
+import MistakeDrillCard from '../components/MistakeDrillCard';
 import {
   Award,
   Play,
@@ -18,7 +20,8 @@ import {
   Radio,
   TrendingUp,
   Download,
-  Share2
+  Share2,
+  Link2
 } from 'lucide-react';
 import { HistoryService, ROLE_RUBRIC_AXES } from '../../services/historyService';
 
@@ -987,9 +990,23 @@ export default function AfterActionReportUI({ gameStateData }) {
       difficulty: state.difficulty,
       seedMode: state.seedMode,
       customSeed: state.seedString,
+      forcedScenarioId: state.currentScenario?.id,
       playerRole: nextRole
     });
     gameState.initResponsePhase();
+  };
+
+  const handleCopyClassroomLink = () => {
+    const scenId = state.currentScenario?.id || 'scenario_collapse';
+    const url = `${window.location.origin}${window.location.pathname}?seed=${encodeURIComponent(seedString || 'DAILY')}&scen=${encodeURIComponent(scenId)}&role=${encodeURIComponent(playerRole)}&diff=${encodeURIComponent(state.difficulty || 'combat')}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(
+        () => setExportToast('✓ 已複製「課堂同題挑戰連結」！貼給全班即可跑完全相同的災情與傷患！'),
+        () => setExportToast(`課堂同題連結：${url}`)
+      );
+    } else {
+      setExportToast(`課堂同題連結：${url}`);
+    }
   };
 
   // Build SVG Step-Area coordinates for inline Fleet & Dispatch Timeline
@@ -1060,13 +1077,14 @@ export default function AfterActionReportUI({ gameStateData }) {
         <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
           <div>
             <h1 style={{ fontSize: '1.12rem', fontWeight: 900, color: 'var(--accent)' }}>
-              {copy.aar.title} — {currentRoleCopy.name}
+              {state.gameMode === 'CHAIN' ? '🔥 四職接力戰役復盤報告' : `${copy.aar.title} — ${currentRoleCopy.name}`}
             </h1>
             <div className="ah-num" style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
               SEED: {seedString}
+              {state.surgeWave > 0 ? ` ・ ⚡ 無盡湧入第 ${state.surgeWave} 波` : ''}
             </div>
           </div>
-          <SkinSwitchPill />
+          <AudioControlPill compact />
         </header>
 
         {/* Hero Score + KPIs */}
@@ -1093,8 +1111,8 @@ export default function AfterActionReportUI({ gameStateData }) {
             </div>
           </div>
 
-          {/* 1-Click Shareable AllHazards 5-Axis Tactical Card Export */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.45rem' }}>
+          {/* 1-Click Shareable AllHazards 5-Axis Tactical Card Export + Classroom Link */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '0.4rem' }}>
             <button
               type="button"
               onClick={() => handleExportShareCard(false)}
@@ -1103,12 +1121,12 @@ export default function AfterActionReportUI({ gameStateData }) {
                 minHeight: '46px',
                 backgroundColor: 'var(--accent)',
                 color: 'var(--accent-fg)',
-                fontSize: '0.84rem',
+                fontSize: '0.8rem',
                 fontWeight: 900
               }}
             >
-              <Download size={16} />
-              <span>📸 匯出「全災害五維指揮戰報圖卡」PNG</span>
+              <Download size={15} />
+              <span>📸 匯出戰報 PNG</span>
             </button>
             <button
               type="button"
@@ -1117,16 +1135,34 @@ export default function AfterActionReportUI({ gameStateData }) {
               title="手機一鍵分享戰報圖卡"
               style={{
                 minHeight: '46px',
-                padding: '0 0.85rem',
+                padding: '0 0.72rem',
                 backgroundColor: 'var(--bg-surface)',
                 color: 'var(--text-main)',
                 border: '1.5px solid var(--border-main)',
-                fontSize: '0.8rem',
+                fontSize: '0.78rem',
                 fontWeight: 800
               }}
             >
-              <Share2 size={16} />
+              <Share2 size={15} />
               <span>分享</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyClassroomLink}
+              className="ah-btn"
+              title="複製課堂同題網址，讓全班演練完全相同的災情、風向與傷患"
+              style={{
+                minHeight: '46px',
+                padding: '0 0.72rem',
+                backgroundColor: 'rgba(14, 165, 233, 0.16)',
+                color: '#7dd3fc',
+                border: '1.5px solid rgba(56, 189, 248, 0.45)',
+                fontSize: '0.78rem',
+                fontWeight: 800
+              }}
+            >
+              <Link2 size={15} />
+              <span>同題連結</span>
             </button>
           </div>
 
@@ -1592,7 +1628,14 @@ export default function AfterActionReportUI({ gameStateData }) {
                         />
                         {d.callsign} ({d.count}人)
                       </td>
-                      <td style={{ padding: '0.38rem 0.55rem' }}>{d.hospital}</td>
+                      <td style={{ padding: '0.38rem 0.55rem' }}>
+                        <span>{d.hospital}</span>
+                        {d.specialtyNote && (
+                          <span style={{ display: 'block', fontSize: '0.62rem', color: '#4ade80', fontWeight: 800 }}>
+                            ✓ {d.specialtyNote}
+                          </span>
+                        )}
+                      </td>
                       <td className="ah-num" style={{ padding: '0.38rem 0.55rem', textAlign: 'right' }}>
                         剩 {d.carsLeft} 車 / {d.emtsLeft} 人
                       </td>
@@ -1739,6 +1782,7 @@ export default function AfterActionReportUI({ gameStateData }) {
                       </div>
                     ))}
                   </div>
+                  {hasIssue && <MistakeDrillCard patient={p} requireTag={false} />}
                 </div>
               );
             })}
@@ -1787,6 +1831,7 @@ export default function AfterActionReportUI({ gameStateData }) {
                     {n.text}
                   </div>
                 ))}
+                {hasIssue && <MistakeDrillCard patient={p} requireTag />}
               </div>
             ))}
           </section>
@@ -1879,6 +1924,8 @@ export default function AfterActionReportUI({ gameStateData }) {
                         💡 {decisiveStep.reason}
                       </div>
                     )}
+
+                    <MistakeDrillCard patient={p} requireTag />
                   </div>
                 );
               })
