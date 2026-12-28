@@ -27,6 +27,10 @@ import {
 const BOARD_W = 160;
 const BOARD_H = 120;
 
+// Module-level texture caches so switching Macro <-> Close-Up 3D is instant with a single WebGL context!
+const sharedAerialTextures = new Map();
+const sharedVectorTextures = new Map();
+
 // Cached lightweight Blender 3D miniature facility models (Realistic only, zero Clay overhead!)
 let macroMiniKitPromise = null;
 export function loadMacroMiniKit() {
@@ -327,6 +331,7 @@ export default function CommanderMacroMap({
   const [is3DTilt, setIs3DTilt] = useState(true);
   const [trainConfirm, setTrainConfirm] = useState(null);
   const [miniKitVer, setMiniKitVer] = useState(0);
+  const [webglFailed, setWebglFailed] = useState(false);
 
   const mountRef = useRef(null);
   const engRef = useRef(null);
@@ -381,8 +386,18 @@ export default function CommanderMacroMap({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     } catch {
+      setWebglFailed(true);
       return;
     }
+
+    const onContextLost = (ev) => {
+      ev.preventDefault();
+    };
+    const onContextRestored = () => {
+      renderer.setSize(container.clientWidth || 360, container.clientHeight || 640);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     const wInit = container.clientWidth || 360;
     const hInit = container.clientHeight || 640;
@@ -682,8 +697,8 @@ export default function CommanderMacroMap({
       liveOpsGroup,
       crisisMarkersGroup,
       flowParticles: [],
-      aerialTextures: new Map(),
-      vectorTextures: new Map(),
+      aerialTextures: sharedAerialTextures,
+      vectorTextures: sharedVectorTextures,
       loadedSiteId: null,
       hazardWorld: { x: 0, z: 0 },
       windDeg: 45,
@@ -697,6 +712,8 @@ export default function CommanderMacroMap({
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
       renderer.dispose();
       engRef.current = null;
@@ -719,16 +736,33 @@ export default function CommanderMacroMap({
         eng.boardMat.color.setHex(isNightmare ? 0xbcc6d4 : 0xffffff);
         eng.boardMat.needsUpdate = true;
       } else {
-        texLoader.load(site.aerialImage, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = 8;
-          eng.aerialTextures.set(site.id, tex);
-          if (engRef.current) {
-            eng.boardMat.map = tex;
-            eng.boardMat.color.setHex(isNightmare ? 0xbcc6d4 : 0xffffff);
-            eng.boardMat.needsUpdate = true;
+        // Show crisp vector map immediately while aerial satellite photo streams in (ZERO black board!)
+        if (!eng.vectorTextures.has(site.id)) {
+          eng.vectorTextures.set(site.id, buildVectorMapTexture(site));
+        }
+        eng.boardMat.map = eng.vectorTextures.get(site.id);
+        eng.boardMat.color.setHex(0xffffff);
+        eng.boardMat.needsUpdate = true;
+
+        const targetSiteId = site.id;
+        texLoader.load(
+          site.aerialImage,
+          (tex) => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = 8;
+            tex.needsUpdate = true;
+            eng.aerialTextures.set(targetSiteId, tex);
+            if (engRef.current && (!engRef.current.loadedSiteId || engRef.current.loadedSiteId === targetSiteId)) {
+              engRef.current.boardMat.map = tex;
+              engRef.current.boardMat.color.setHex(isNightmare ? 0xbcc6d4 : 0xffffff);
+              engRef.current.boardMat.needsUpdate = true;
+            }
+          },
+          undefined,
+          () => {
+            // Keep vector map gracefully if aerial image fails on offline/cellular network
           }
-        });
+        );
       }
     } else {
       eng.scene.background.setHex(0xdbe4ef);
@@ -1184,6 +1218,31 @@ export default function CommanderMacroMap({
           cursor: pendingFacility || pendingCrisisDeployment ? 'crosshair' : 'grab'
         }}
       />
+
+      {webglFailed && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1.5rem',
+            textAlign: 'center',
+            backgroundColor: '#0b1220',
+            color: '#f8fafc',
+            gap: '0.5rem',
+            zIndex: 40
+          }}
+        >
+          <Compass size={32} color="#38bdf8" />
+          <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>此裝置分頁暫無法初始化 3D 巨觀沙盤</div>
+          <div style={{ fontSize: '0.78rem', color: '#94a3b8', maxWidth: '340px' }}>
+            請關閉其他占用 GPU 的分頁後重新整理，或使用 Safari／Chrome 開啟。
+          </div>
+        </div>
+      )}
 
       {/* Top-Left Live Compass, Wind Vane & Gesture Hint */}
       <div

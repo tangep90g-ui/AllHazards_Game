@@ -549,44 +549,23 @@ export default function CommandCenterUI() {
 
   return (
     <div className="stage-fullscreen-root">
-      {/* Layer 1: Dual-Canvas Keep-Alive (0ms Instant Switch between 3D Macro Sandtable & Close-Up 3D Diorama!) */}
+      {/* Layer 1: Single Active WebGL Stage backed by Module-Level GLB & Texture Cache (Zero Mobile GPU Eviction!) */}
       <div className="stage-canvas-layer">
-        {playerRole === 'COMMANDER' && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              visibility: isCmdMacroView ? 'visible' : 'hidden',
-              pointerEvents: isCmdMacroView ? 'auto' : 'none',
-              zIndex: isCmdMacroView ? 2 : 1
+        {isCmdMacroView ? (
+          <CommanderMacroMap
+            gameStateData={gameStateData}
+            pendingFacility={pendingFacility}
+            pendingCrisisDeployment={cmd.pendingCrisisDeployment}
+            onPlaceFacility={handleMacroFacilityPlace}
+            onPlaceCrisisMarker={(pt) => gameState.placeCrisisMarker(pt)}
+            onSwitchTo3D={() => {
+              soundEngine.playTap();
+              gameState.toggleCommanderMacroMap(false);
             }}
-          >
-            <CommanderMacroMap
-              gameStateData={gameStateData}
-              pendingFacility={pendingFacility}
-              pendingCrisisDeployment={cmd.pendingCrisisDeployment}
-              onPlaceFacility={handleMacroFacilityPlace}
-              onPlaceCrisisMarker={(pt) => gameState.placeCrisisMarker(pt)}
-              onSwitchTo3D={() => {
-                soundEngine.playTap();
-                gameState.toggleCommanderMacroMap(false);
-              }}
-              rightControlsTop={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
-              paused={!isCmdMacroView}
-            />
-          </div>
-        )}
-
-        {(playerRole !== 'COMMANDER' || cmd.phase === 'OPS') && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              visibility: isCmdMacroView ? 'hidden' : 'visible',
-              pointerEvents: isCmdMacroView ? 'none' : 'auto',
-              zIndex: isCmdMacroView ? 1 : 2
-            }}
-          >
+            rightControlsTop={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
+          />
+        ) : (
+          <>
             <Hsinchu3DStage
               gameStateData={gameStateData}
               selectedPatientId={selectedPatientId}
@@ -601,9 +580,8 @@ export default function CommandCenterUI() {
                   : null
               }
               rightControlsTop={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
-              paused={isCmdMacroView}
             />
-            {playerRole === 'COMMANDER' && cmd.phase === 'OPS' && !isCmdMacroView && (
+            {playerRole === 'COMMANDER' && cmd.phase === 'OPS' && (
               <CommanderMiniMapPiP
                 gameStateData={gameStateData}
                 onReturnToMacro={() => {
@@ -613,7 +591,7 @@ export default function CommandCenterUI() {
                 topOffset={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
               />
             )}
-          </div>
+          </>
         )}
       </div>
 

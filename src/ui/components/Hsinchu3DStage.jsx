@@ -1703,10 +1703,28 @@ export default function Hsinchu3DStage({
     scene.fog = null;
 
     // Controlled PMREM IBL for sleek windshield/chrome reflections WITHOUT washing out dark shadows!
-    const pmremGen = new THREE.PMREMGenerator(renderer);
-    const envRT = pmremGen.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = isClay ? 0.36 : 0.26;
+    // Wrapped in try/catch so mobile GPUs without float render-target support NEVER crash or black-screen!
+    let pmremGen = null;
+    let envRT = null;
+    try {
+      pmremGen = new THREE.PMREMGenerator(renderer);
+      envRT = pmremGen.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = isClay ? 0.36 : 0.26;
+    } catch (e) {
+      console.warn('[AllHazards 3D] PMREM fallback (using direct lighting):', e);
+    }
+
+    const onContextLost = (ev) => {
+      ev.preventDefault();
+      console.warn('[AllHazards 3D] WebGL context lost — waiting for restore');
+    };
+    const onContextRestored = () => {
+      renderer.setSize(container.clientWidth || 360, container.clientHeight || 640);
+      renderer.render(scene, camera);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     const initialPresetKey = getDefaultPresetForRole(playerRole);
     const initialPreset = presetsInit[initialPresetKey] || presetsInit.OVERVIEW;
@@ -2571,6 +2589,8 @@ export default function Hsinchu3DStage({
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       patientNodes.forEach((n) => n.actor?.mixer?.stopAllAction());
       emtPool.forEach((e) => e.userData?.actor?.mixer?.stopAllAction());
       ambientActors.forEach((a) => a.mixer?.stopAllAction());
@@ -2579,8 +2599,8 @@ export default function Hsinchu3DStage({
         p.rearActor?.mixer?.stopAllAction();
       });
       controls.dispose();
-      envRT.dispose();
-      pmremGen.dispose();
+      envRT?.dispose();
+      pmremGen?.dispose();
       renderer.dispose();
       engineRef.current = null;
     };
@@ -3309,7 +3329,7 @@ export default function Hsinchu3DStage({
         }
       });
     }
-  }, [gameStateData, selectedPatientId, pendingAction, showTacticalOverlay, style, isClay, modelsReady]);
+  }, [gameStateData, selectedPatientId, pendingAction, showTacticalOverlay, modelsReady]);
 
   const flyToPreset = (key) => {
     const eng = engineRef.current;
