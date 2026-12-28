@@ -81,6 +81,7 @@ export default function DispatchMapUI({ gameStateData }) {
   );
 
   const activeScenStars = medalData.starMatrix[scenario.id] || {};
+  const activeScenShort = SCENARIO_CATALOG_IDS.find((s) => s.id === scenario.id)?.short || scenario.title?.slice(0, 8) || '大新竹現場';
   const bgImg = scenario.bgImage || '/maps/site_collapse.jpg';
 
   const handleCopyClassroomLink = () => {
@@ -193,6 +194,8 @@ export default function DispatchMapUI({ gameStateData }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', minWidth: 0 }}>
               <User size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
               <input
+                id="player-callsign-input"
+                name="playerCallsign"
                 type="text"
                 value={state.playerCallsign || HistoryService.getActivePlayer()}
                 onChange={(e) => gameState.setPlayerCallsign(e.target.value)}
@@ -295,8 +298,8 @@ export default function DispatchMapUI({ gameStateData }) {
                     className="ah-btn"
                     style={{
                       flexShrink: 0,
-                      padding: '0.28rem 0.56rem',
-                      fontSize: '0.7rem',
+                      padding: '0.26rem 0.44rem',
+                      fontSize: '0.67rem',
                       borderRadius: '999px',
                       backgroundColor: active ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
                       color: active ? 'var(--accent-fg)' : 'var(--hud-text-dim)',
@@ -553,7 +556,7 @@ export default function DispatchMapUI({ gameStateData }) {
             }}
           >
             <Play size={16} fill="#ffffff" />
-            <span>以【{activeRoleCopy.name}】立即出勤（{scenario.title?.slice(0, 10)}）</span>
+            <span>以【{activeRoleCopy.name}】立即出勤（{activeScenShort}）</span>
           </button>
         </div>
       </div>

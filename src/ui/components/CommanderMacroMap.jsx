@@ -607,16 +607,19 @@ export default function CommanderMacroMap({
     ro.observe(container);
 
     let animId;
-    const clock = new THREE.Clock();
+    const startNow = performance.now();
+    let prevNow = startNow;
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      const nowMs = performance.now();
       if (pausedRef.current) {
-        clock.getDelta();
+        prevNow = nowMs;
         return;
       }
-      const dt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevNow) / 1000));
+      prevNow = nowMs;
+      const t = (nowMs - startNow) / 1000;
 
       if (cameraGlide.active) {
         camera.position.lerp(cameraGlide.pos, 0.12);

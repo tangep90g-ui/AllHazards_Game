@@ -1142,7 +1142,7 @@ function buildBlenderDisasterGroup(scenarioId, kit, isClay, sceneStrobes = []) {
     beamBot.position.set(0, 4.75, -1.2);
     g.add(pillarL, pillarR, beamTop, beamBot);
 
-    const fwyTex = makeSignboardTexture('國道 1 號 新竹 / 香山', '南下 103K 頭份・竹南 →', '#065f46', '#ffffff', '#ffffff', !isClay);
+    const fwyTex = makeSignboardTexture('國道 3 號 香山交流道', '南下 109K 頭份・竹南 →', '#065f46', '#ffffff', '#ffffff', !isClay);
     const fwySign = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.0, 0.18), new THREE.MeshBasicMaterial({ map: fwyTex }));
     fwySign.position.set(0, 5.15, -1.0);
     g.add(fwySign);
@@ -2031,16 +2031,19 @@ export default function Hsinchu3DStage({
     ro.observe(container);
 
     let animId;
-    const clock = new THREE.Clock();
+    const startNow = performance.now();
+    let prevNow = startNow;
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      const nowMs = performance.now();
       if (pausedRef.current) {
-        clock.getDelta();
+        prevNow = nowMs;
         return;
       }
-      const dt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevNow) / 1000));
+      prevNow = nowMs;
+      const t = (nowMs - startNow) / 1000;
 
       if (cameraGlide.active) {
         camera.position.lerp(cameraGlide.pos, 0.1);

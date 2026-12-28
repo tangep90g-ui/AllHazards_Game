@@ -560,6 +560,7 @@ export default function CommandCenterUI() {
             onPlaceCrisisMarker={(pt) => gameState.placeCrisisMarker(pt)}
             onSwitchTo3D={() => {
               soundEngine.playTap();
+              setPendingFacility(null);
               gameState.toggleCommanderMacroMap(false);
             }}
             rightControlsTop={(eventBanner ? 156 : 104) + (chainMode?.active ? 28 : 0)}
@@ -731,13 +732,13 @@ export default function CommandCenterUI() {
                 >
                   {playerRole === 'TRIAGE' && (
                     <>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: byZone.unknown.length > 0 ? '#7dd3fc' : '#86efac', whiteSpace: 'nowrap' }}>
-                        待檢 {byZone.unknown.length}
+                      <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 900, color: byZone.unknown.length > 0 ? '#7dd3fc' : '#86efac', whiteSpace: 'nowrap' }}>
+                        待{byZone.unknown.length}
                       </span>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: liveAccuracyPct >= 85 ? '#86efac' : '#fca5a5', whiteSpace: 'nowrap' }}>
-                        準 {liveAccuracyPct}%
+                      <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 900, color: liveAccuracyPct >= 85 ? '#86efac' : '#fca5a5', whiteSpace: 'nowrap' }}>
+                        準{liveAccuracyPct}%
                       </span>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+                      <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
                         LSI {metrics.lsiPerformed || 0}
                       </span>
                     </>
@@ -745,14 +746,14 @@ export default function CommandCenterUI() {
 
                   {playerRole === 'TREATMENT' && (
                     <>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: redUnstable > 0 ? '#f87171' : '#86efac', whiteSpace: 'nowrap' }}>
-                        紅待穩 {redUnstable}
+                      <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 900, color: redUnstable > 0 ? '#f87171' : '#86efac', whiteSpace: 'nowrap' }}>
+                        紅{redUnstable}
                       </span>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
-                        黃 {yellowUnstable}
+                      <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+                        黃{yellowUnstable}
                       </span>
-                      <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: '#86efac', whiteSpace: 'nowrap' }}>
-                        已穩 {stabilizedTotal}
+                      <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 900, color: '#86efac', whiteSpace: 'nowrap' }}>
+                        穩{stabilizedTotal}
                       </span>
                     </>
                   )}
@@ -1066,8 +1067,8 @@ export default function CommandCenterUI() {
             </div>
           )}
 
-          {/* Facility Placement Hint Pill */}
-          {pendingFacility && (
+          {/* Facility Placement Hint Pill (strictly visible on Macro Map!) */}
+          {pendingFacility && isCmdMacroView && (
             <div
               className="hud-interactive anim-slide-up"
               style={{
