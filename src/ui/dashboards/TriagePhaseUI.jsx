@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ScanEye, AlertTriangle, Zap, ChevronRight } from 'lucide-react';
+import { ScanEye, AlertTriangle, Zap, ChevronRight, Maximize2, Minimize2 } from 'lucide-react';
 import { gameState } from '../../core/StateManager';
 import { globalEvents } from '../../core/EventSystem';
 import { useSkin } from '../theme/SkinContext';
@@ -11,6 +11,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
   const [feedbackMsg, setFeedbackMsg] = useState(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [assessSec, setAssessSec] = useState(0);
+  const [expandedInfo, setExpandedInfo] = useState(false);
   const assessStartRef = useRef(Date.now());
 
   const dragStartRef = useRef(null);
@@ -90,7 +91,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
   };
 
   const onPointerDown = (e) => {
-    if (e.target.closest('button')) return;
+    if (expandedInfo || e.target.closest('button, [data-no-swipe]')) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
@@ -194,7 +195,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
         flexDirection: 'column',
         gap: '0.42rem',
         position: 'relative',
-        touchAction: 'none',
+        touchAction: expandedInfo ? 'pan-y' : 'none',
         transform: `translate(${dragOffset.x * 0.25}px, ${dragOffset.y * 0.2}px)`,
         transition: dragStartRef.current ? 'none' : 'transform 0.16s ease'
       }}
@@ -224,33 +225,43 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
         </div>
       )}
 
-      {/* Row 1: Compact Patient Header + Live 10s-TST Stopwatch + Deterioration Alert */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
-          <ScanEye size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-          <span className="ah-num" style={{ fontWeight: 900, fontSize: '0.84rem', color: 'var(--hud-text)', flexShrink: 0 }}>
+      {/* Row 1: Patient Header + Full Wrapping Injury + Live 10s-TST Stopwatch + Expand Toggle */}
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.4rem' }}>
+        <div
+          onClick={() => setExpandedInfo((v) => !v)}
+          style={{ display: 'flex', alignItems: 'flex-start', gap: '0.35rem', minWidth: 0, flex: 1, cursor: 'pointer' }}
+        >
+          <ScanEye size={15} color="var(--accent)" style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span className="ah-num" style={{ fontWeight: 900, fontSize: '0.88rem', color: 'var(--hud-text)', flexShrink: 0 }}>
             #{sel.id}
           </span>
           <span
             style={{
-              fontSize: '0.72rem',
-              color: 'var(--hud-text-dim)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis'
+              fontSize: expandedInfo ? '0.82rem' : '0.76rem',
+              fontWeight: expandedInfo ? 800 : 600,
+              color: expandedInfo ? 'var(--hud-text)' : 'var(--hud-text-dim)',
+              lineHeight: 1.38,
+              ...(expandedInfo
+                ? {}
+                : {
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden'
+                  })
             }}
           >
             {sel.vitals.injuryPro || sel.vitals.injuryPublic}
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.26rem', flexShrink: 0 }}>
           {sel.status === 'unknown' && (
             <span
               className="ah-num"
               title="10s-TST 快速檢傷計時（10秒內正確判定額外加分）"
               style={{
-                padding: '1px 6px',
+                padding: '2px 6px',
                 borderRadius: '999px',
                 backgroundColor:
                   assessSec <= 10
@@ -281,126 +292,261 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
                 fontWeight: 900
               }}
             >
-              <AlertTriangle size={11} /> 休克惡化
+              <AlertTriangle size={11} /> 惡化
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={() => setExpandedInfo((v) => !v)}
+            className="ah-btn"
+            title={expandedInfo ? '收合為精簡檢傷卡' : '放大檢視完整病患與四項檢傷資料'}
+            style={{
+              padding: '0.22rem 0.48rem',
+              fontSize: '0.66rem',
+              backgroundColor: expandedInfo ? 'var(--accent)' : 'rgba(56,189,248,0.16)',
+              color: expandedInfo ? 'var(--accent-fg)' : '#7dd3fc',
+              border: '1px solid rgba(56,189,248,0.42)'
+            }}
+          >
+            {expandedInfo ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+            <span>{expandedInfo ? '精簡' : '放大資料'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Row 2: 4 Compact START Step Tabs */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.28rem' }}>
-        {copy.triage.steps.map((st, idx) => {
-          const active = stepIdx === idx;
-          return (
-            <button
-              key={st.key}
-              type="button"
-              onClick={() => setStepIdx(idx)}
-              className="ah-btn"
+      {/* Expanded Full Clinical & 4-Axis Objective START Data Panel (Zero Spoilers!) */}
+      {expandedInfo ? (
+        <div
+          className="anim-slide-up"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+            padding: '0.52rem 0.62rem',
+            borderRadius: 'var(--radius-btn)',
+            backgroundColor: 'rgba(2, 6, 23, 0.56)',
+            border: '1px solid rgba(56, 189, 248, 0.36)',
+            maxHeight: '42dvh',
+            overflowY: 'auto'
+          }}
+        >
+          {sel.vitals.traumaSymptomPro && (
+            <div
               style={{
-                padding: '0.28rem 0.2rem',
-                fontSize: '0.7rem',
-                backgroundColor: active ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
-                color: active ? 'var(--accent-fg)' : 'var(--hud-text-dim)',
-                border: `1px solid ${active ? 'var(--accent)' : 'var(--hud-border)'}`
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                color: '#e2e8f0',
+                padding: '0.32rem 0.5rem',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(255,255,255,0.06)',
+                borderLeft: '3px solid var(--accent)',
+                lineHeight: 1.4
               }}
             >
-              {st.short}
-            </button>
-          );
-        })}
-      </div>
+              現場觀察徵象：{sel.vitals.traumaSymptomPro}
+            </div>
+          )}
 
-      {/* Row 3: Live Objective Vital Readout + Unfiltered Full LSI Intervention Kit (Zero Hints!) */}
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.32rem',
-          padding: '0.38rem 0.52rem',
-          borderRadius: 'var(--radius-btn)',
-          backgroundColor: 'rgba(0,0,0,0.28)',
-          border: '1px solid var(--hud-border)'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flexWrap: 'wrap' }}>
-            <span
-              className="ah-num"
-              style={{
-                fontSize: '0.88rem',
-                fontWeight: 900,
-                color: 'var(--hud-text)'
-              }}
-            >
-              {readout.value}
-            </span>
-            {stepIdx === 1 && (
-              <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
-            )}
-            {stepIdx === 2 && (
-              <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
-            )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.38rem' }}>
+            {[0, 1, 2, 3].map((idx) => {
+              const st = copy.triage.steps[idx];
+              const ro = getStepReadout(sel, idx);
+              return (
+                <div
+                  key={st.key}
+                  style={{
+                    padding: '0.42rem 0.5rem',
+                    borderRadius: '9px',
+                    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+                    border: '1px solid var(--hud-border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.26rem'
+                  }}
+                >
+                  <span style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--accent)' }}>
+                    {st.title}
+                  </span>
+                  <span className="ah-num" style={{ fontSize: '0.82rem', fontWeight: 900, color: 'var(--hud-text)', lineHeight: 1.3 }}>
+                    {ro.value}
+                  </span>
+                  {idx === 1 && (
+                    <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
+                  )}
+                  {idx === 2 && (
+                    <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
+                  )}
+                </div>
+              );
+            })}
           </div>
 
-          {stepIdx < 3 && (
-            <button
-              type="button"
-              onClick={() => setStepIdx(stepIdx + 1)}
-              className="ah-btn"
-              style={{
-                padding: '0.26rem 0.46rem',
-                backgroundColor: 'rgba(255,255,255,0.1)',
-                color: 'var(--accent)',
-                border: '1px solid var(--hud-border)',
-                fontSize: '0.68rem',
-                flexShrink: 0
-              }}
-            >
-              <span>下一步</span>
-              <ChevronRight size={13} />
-            </button>
-          )}
-        </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', fontSize: '0.68rem', color: 'var(--hud-text-dim)' }}>
+            <span>
+              目前標籤：
+              <strong style={{ color: 'var(--hud-text)' }}>
+                {sel.status === 'unknown'
+                  ? '尚未分色'
+                  : sel.status === 'red'
+                    ? '紅區'
+                    : sel.status === 'yellow'
+                      ? '黃區'
+                      : sel.status === 'green'
+                        ? '綠區'
+                        : '黑區'}
+              </strong>
+            </span>
+            <span className="ah-num">
+              初檢呼吸 {sel.vitals.initialResp}/分 ・ 初檢 CRT {sel.vitals.initialCrt}s
+            </span>
+          </div>
 
-        {/* All 3 LSI Options Always Available Neutrally — Officer Must Decide Clinically */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.26rem' }}>
-          {[
-            {
-              key: 'airway',
-              label: '暢通呼吸道',
-              done: Boolean(sel.vitals.airwayOpened)
-            },
-            {
-              key: 'tourniquet',
-              label: '四肢止血帶',
-              done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded)
-            },
-            {
-              key: 'pressure',
-              label: '加壓／胸封',
-              done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded)
-            }
-          ].map((opt) => (
-            <button
-              key={opt.key}
-              type="button"
-              disabled={opt.done}
-              onClick={() => gameState.performPatientLSI(sel.id, opt.key)}
-              className="ah-btn"
-              style={{
-                padding: '0.28rem 0.2rem',
-                backgroundColor: opt.done ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.11)',
-                color: opt.done ? 'var(--hud-text-dim)' : 'var(--hud-text)',
-                border: '1px solid var(--hud-border)',
-                fontSize: '0.67rem'
-              }}
-            >
-              {opt.done ? `✓ ${opt.label}` : opt.label}
-            </button>
-          ))}
+          {/* All 3 Neutral LSI Options */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.28rem' }}>
+            {[
+              { key: 'airway', label: '暢通呼吸道', done: Boolean(sel.vitals.airwayOpened) },
+              { key: 'tourniquet', label: '四肢止血帶', done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded) },
+              { key: 'pressure', label: '加壓／胸封', done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded) }
+            ].map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                disabled={opt.done}
+                onClick={() => gameState.performPatientLSI(sel.id, opt.key)}
+                className="ah-btn"
+                style={{
+                  minHeight: '36px',
+                  padding: '0.28rem 0.2rem',
+                  backgroundColor: opt.done ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.12)',
+                  color: opt.done ? 'var(--hud-text-dim)' : 'var(--hud-text)',
+                  border: '1px solid var(--hud-border)',
+                  fontSize: '0.7rem'
+                }}
+              >
+                {opt.done ? `✓ ${opt.label}` : opt.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Row 2: 4 Compact START Step Tabs */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.28rem' }}>
+            {copy.triage.steps.map((st, idx) => {
+              const active = stepIdx === idx;
+              return (
+                <button
+                  key={st.key}
+                  type="button"
+                  onClick={() => setStepIdx(idx)}
+                  className="ah-btn"
+                  style={{
+                    padding: '0.28rem 0.2rem',
+                    fontSize: '0.7rem',
+                    backgroundColor: active ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
+                    color: active ? 'var(--accent-fg)' : 'var(--hud-text-dim)',
+                    border: `1px solid ${active ? 'var(--accent)' : 'var(--hud-border)'}`
+                  }}
+                >
+                  {st.short}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Row 3: Live Objective Vital Readout + Unfiltered Full LSI Intervention Kit (Zero Hints!) */}
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.32rem',
+              padding: '0.38rem 0.52rem',
+              borderRadius: 'var(--radius-btn)',
+              backgroundColor: 'rgba(0,0,0,0.28)',
+              border: '1px solid var(--hud-border)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flexWrap: 'wrap' }}>
+                <span
+                  className="ah-num"
+                  style={{
+                    fontSize: '0.88rem',
+                    fontWeight: 900,
+                    color: 'var(--hud-text)'
+                  }}
+                >
+                  {readout.value}
+                </span>
+                {stepIdx === 1 && (
+                  <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
+                )}
+                {stepIdx === 2 && (
+                  <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
+                )}
+              </div>
+
+              {stepIdx < 3 && (
+                <button
+                  type="button"
+                  onClick={() => setStepIdx(stepIdx + 1)}
+                  className="ah-btn"
+                  style={{
+                    padding: '0.26rem 0.46rem',
+                    backgroundColor: 'rgba(255,255,255,0.1)',
+                    color: 'var(--accent)',
+                    border: '1px solid var(--hud-border)',
+                    fontSize: '0.68rem',
+                    flexShrink: 0
+                  }}
+                >
+                  <span>下一步</span>
+                  <ChevronRight size={13} />
+                </button>
+              )}
+            </div>
+
+            {/* All 3 LSI Options Always Available Neutrally — Officer Must Decide Clinically */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.26rem' }}>
+              {[
+                {
+                  key: 'airway',
+                  label: '暢通呼吸道',
+                  done: Boolean(sel.vitals.airwayOpened)
+                },
+                {
+                  key: 'tourniquet',
+                  label: '四肢止血帶',
+                  done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded)
+                },
+                {
+                  key: 'pressure',
+                  label: '加壓／胸封',
+                  done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded)
+                }
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={opt.done}
+                  onClick={() => gameState.performPatientLSI(sel.id, opt.key)}
+                  className="ah-btn"
+                  style={{
+                    padding: '0.28rem 0.2rem',
+                    backgroundColor: opt.done ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.11)',
+                    color: opt.done ? 'var(--hud-text-dim)' : 'var(--hud-text)',
+                    border: '1px solid var(--hud-border)',
+                    fontSize: '0.67rem'
+                  }}
+                >
+                  {opt.done ? `✓ ${opt.label}` : opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Row 4: Single-Row 4-Color Triage Commit Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.32rem' }}>
