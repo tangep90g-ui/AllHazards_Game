@@ -4,6 +4,7 @@ import { gameState } from '../../core/StateManager';
 import { globalEvents } from '../../core/EventSystem';
 import { useSkin } from '../theme/SkinContext';
 import { LiveVitalWaveform, InteractiveCrtPad } from '../components/SensoryVitalsWidget';
+import VisualBodyTraumaDiagram from '../components/VisualBodyTraumaDiagram';
 
 export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId }) {
   const { copy } = useSkin();
@@ -11,7 +12,10 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
   const [feedbackMsg, setFeedbackMsg] = useState(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [assessSec, setAssessSec] = useState(0);
-  const [expandedInfo, setExpandedInfo] = useState(false);
+  // Default FULL visual-assessment mode (no reading exam-style text cards!)
+  const [expandedInfo, setExpandedInfo] = useState(true);
+  // Strictly track which patients have had CRT physically pressed & measured (keyed by id + crt so deterioration requires re-check!)
+  const [measuredCrtMap, setMeasuredCrtMap] = useState({});
   const assessStartRef = useRef(Date.now());
 
   const dragStartRef = useRef(null);
@@ -119,39 +123,36 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
     setDragOffset({ x: 0, y: 0 });
   };
 
+  const crtMeasureKey = sel ? `${sel.id}-${sel.vitals.crt}` : '';
+  const measuredCrtVal = sel && crtMeasureKey in measuredCrtMap ? measuredCrtMap[crtMeasureKey] : null;
+  const handleCrtMeasured = (secVal) => {
+    if (!sel) return;
+    setMeasuredCrtMap((prev) => ({ ...prev, [crtMeasureKey]: secVal }));
+  };
+
   const getStepReadout = (p, idx) => {
     const v = p.vitals;
     if (idx === 0) {
       const canWalk = v.mentalRaw === 'obedient_walking';
-      return {
-        value: canWalk ? '可自行行走' : '無法行走',
-        isAlert: !canWalk
-      };
+      return { value: canWalk ? '可自行行走' : '無法行走' };
     }
     if (idx === 1) {
       const noResp = v.resp === 0;
-      const fastResp = v.resp > 30;
-      return {
-        value: noResp ? '呼吸 0 次/分（無自發呼吸）' : `呼吸 ${v.resp} 次/分`,
-        isAlert: noResp || fastResp
-      };
+      return { value: noResp ? '0 次/分（無胸廓起伏）' : `${v.resp} 次/分` };
     }
     if (idx === 2) {
-      const badCrt = v.crt === 0 || v.crt > 2.0 || v.initialCrt > 2.0;
-      return {
-        value: v.crt === 0 ? '無脈搏灌流' : `CRT ${v.crt} 秒`,
-        isAlert: badCrt
-      };
+      if (measuredCrtVal === null) {
+        return { value: '未測（請按壓指尖）' };
+      }
+      return { value: measuredCrtVal === 0 ? '無回血反應' : `實測 ${measuredCrtVal.toFixed(1)} 秒` };
     }
-    const badMental = v.mentalRaw === 'unconscious' || v.mentalRaw === 'confused_immobile';
     return {
       value:
         v.mentalRaw === 'unconscious'
-          ? '昏迷無反應'
+          ? '叫喚無反應（昏迷）'
           : v.mentalRaw === 'confused_immobile'
-            ? '意識混亂・無法遵從指令'
-            : '意識清醒・可遵從指令',
-      isAlert: badMental
+            ? '眼神渙散・無法遵從指令'
+            : '意識清醒・可遵從指令'
     };
   };
 
@@ -184,6 +185,23 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
     );
   }
 
+  const lsiButtons = [
+    { key: 'airway', label: '暢通呼吸道', done: Boolean(sel.vitals.airwayOpened) },
+    { key: 'tourniquet', label: '四肢止血帶', done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded) },
+    { key: 'pressure', label: '加壓／胸封', done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded) }
+  ];
+
+  const statusTagLabel =
+    sel.status === 'unknown'
+      ? '待檢傷'
+      : sel.status === 'red'
+        ? '已標紅區'
+        : sel.status === 'yellow'
+          ? '已標黃區'
+          : sel.status === 'green'
+            ? '已標綠區'
+            : '已標黑區';
+
   return (
     <div
       onPointerDown={onPointerDown}
@@ -193,7 +211,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.42rem',
+        gap: '0.4rem',
         position: 'relative',
         touchAction: expandedInfo ? 'pan-y' : 'none',
         transform: `translate(${dragOffset.x * 0.25}px, ${dragOffset.y * 0.2}px)`,
@@ -225,33 +243,24 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
         </div>
       )}
 
-      {/* Row 1: Patient Header + Full Wrapping Injury + Live 10s-TST Stopwatch + Expand Toggle */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.4rem' }}>
-        <div
-          onClick={() => setExpandedInfo((v) => !v)}
-          style={{ display: 'flex', alignItems: 'flex-start', gap: '0.35rem', minWidth: 0, flex: 1, cursor: 'pointer' }}
-        >
-          <ScanEye size={15} color="var(--accent)" style={{ flexShrink: 0, marginTop: '2px' }} />
-          <span className="ah-num" style={{ fontWeight: 900, fontSize: '0.88rem', color: 'var(--hud-text)', flexShrink: 0 }}>
-            #{sel.id}
+      {/* Row 1: Compact Scene-Realistic Patient Header (NO exam-card injury text!) */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+          <ScanEye size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
+          <span className="ah-num" style={{ fontWeight: 900, fontSize: '0.9rem', color: 'var(--hud-text)' }}>
+            傷患 #{sel.id}
           </span>
           <span
             style={{
-              fontSize: expandedInfo ? '0.82rem' : '0.76rem',
-              fontWeight: expandedInfo ? 800 : 600,
-              color: expandedInfo ? 'var(--hud-text)' : 'var(--hud-text-dim)',
-              lineHeight: 1.38,
-              ...(expandedInfo
-                ? {}
-                : {
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden'
-                  })
+              padding: '1px 6px',
+              borderRadius: '6px',
+              backgroundColor: 'rgba(255,255,255,0.1)',
+              color: 'var(--hud-text-dim)',
+              fontSize: '0.64rem',
+              fontWeight: 800
             }}
           >
-            {sel.vitals.injuryPro || sel.vitals.injuryPublic}
+            {statusTagLabel}
           </span>
         </div>
 
@@ -288,7 +297,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
                 borderRadius: '999px',
                 backgroundColor: 'rgba(239,68,68,0.28)',
                 color: '#fca5a5',
-                fontSize: '0.66rem',
+                fontSize: '0.64rem',
                 fontWeight: 900
               }}
             >
@@ -300,115 +309,122 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
             type="button"
             onClick={() => setExpandedInfo((v) => !v)}
             className="ah-btn"
-            title={expandedInfo ? '收合為精簡檢傷卡' : '放大檢視完整病患與四項檢傷資料'}
+            title={expandedInfo ? '切換為精簡檢視' : '展開人形圖與完整實測面板'}
             style={{
-              padding: '0.22rem 0.48rem',
-              fontSize: '0.66rem',
-              backgroundColor: expandedInfo ? 'var(--accent)' : 'rgba(56,189,248,0.16)',
-              color: expandedInfo ? 'var(--accent-fg)' : '#7dd3fc',
-              border: '1px solid rgba(56,189,248,0.42)'
+              padding: '0.22rem 0.46rem',
+              fontSize: '0.65rem',
+              backgroundColor: expandedInfo ? 'rgba(255,255,255,0.12)' : 'rgba(56,189,248,0.18)',
+              color: expandedInfo ? 'var(--hud-text-dim)' : '#7dd3fc',
+              border: '1px solid var(--hud-border)'
             }}
           >
             {expandedInfo ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
-            <span>{expandedInfo ? '精簡' : '放大資料'}</span>
+            <span>{expandedInfo ? '精簡' : '完整圖'}</span>
           </button>
         </div>
       </div>
 
-      {/* Expanded Full Clinical & 4-Axis Objective START Data Panel (Zero Spoilers!) */}
+      {/* DEFAULT FULL MODE: Visual Body Trauma Inspection + Live Sensory Assessment (NO reading text cards!) */}
       {expandedInfo ? (
         <div
+          data-no-swipe="true"
           className="anim-slide-up"
           style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.45rem',
-            padding: '0.52rem 0.62rem',
+            gap: '0.4rem',
+            padding: '0.45rem 0.5rem',
             borderRadius: 'var(--radius-btn)',
-            backgroundColor: 'rgba(2, 6, 23, 0.56)',
-            border: '1px solid rgba(56, 189, 248, 0.36)',
-            maxHeight: '42dvh',
+            backgroundColor: 'rgba(2, 6, 23, 0.58)',
+            border: '1px solid rgba(56, 189, 248, 0.34)',
+            maxHeight: '44dvh',
             overflowY: 'auto'
           }}
         >
-          {sel.vitals.traumaSymptomPro && (
-            <div
-              style={{
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                color: '#e2e8f0',
-                padding: '0.32rem 0.5rem',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(255,255,255,0.06)',
-                borderLeft: '3px solid var(--accent)',
-                lineHeight: 1.4
-              }}
-            >
-              現場觀察徵象：{sel.vitals.traumaSymptomPro}
-            </div>
-          )}
+          {/* Left: Eye-Inspection Body Trauma Silhouette | Right: Objective Sensory Vitals */}
+          <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'stretch' }}>
+            <VisualBodyTraumaDiagram patient={sel} />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.38rem' }}>
-            {[0, 1, 2, 3].map((idx) => {
-              const st = copy.triage.steps[idx];
-              const ro = getStepReadout(sel, idx);
-              return (
-                <div
-                  key={st.key}
-                  style={{
-                    padding: '0.42rem 0.5rem',
-                    borderRadius: '9px',
-                    backgroundColor: 'rgba(15, 23, 42, 0.72)',
-                    border: '1px solid var(--hud-border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.26rem'
-                  }}
-                >
-                  <span style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--accent)' }}>
-                    {st.title}
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.32rem' }}>
+              {/* 1. Respiration (Live Waveform + Objective Rate) */}
+              <div
+                style={{
+                  padding: '0.32rem 0.45rem',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                  border: '1px solid var(--hud-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.2rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
+                  <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#38bdf8' }}>🫁 呼吸觀察</span>
+                  <span className="ah-num" style={{ fontSize: '0.76rem', fontWeight: 900, color: 'var(--hud-text)' }}>
+                    {sel.vitals.resp === 0 ? '無起伏 (0)' : `${sel.vitals.resp} 次/分`}
                   </span>
-                  <span className="ah-num" style={{ fontSize: '0.82rem', fontWeight: 900, color: 'var(--hud-text)', lineHeight: 1.3 }}>
-                    {ro.value}
-                  </span>
-                  {idx === 1 && (
-                    <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
-                  )}
-                  {idx === 2 && (
-                    <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
-                  )}
                 </div>
-              );
-            })}
+                <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
+              </div>
+
+              {/* 2. Perfusion / CRT (Strictly HIDDEN until physically pressed!) */}
+              <div
+                style={{
+                  padding: '0.32rem 0.45rem',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                  border: '1px solid var(--hud-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.22rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
+                  <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#f472b6' }}>✋ 末梢循環 CRT</span>
+                  <span className="ah-num" style={{ fontSize: '0.72rem', fontWeight: 900, color: measuredCrtVal === null ? 'var(--hud-text-dim)' : 'var(--hud-text)' }}>
+                    {measuredCrtVal === null
+                      ? '未測'
+                      : measuredCrtVal === 0
+                        ? '無回血'
+                        : `${measuredCrtVal.toFixed(1)} 秒`}
+                  </span>
+                </div>
+                <InteractiveCrtPad
+                  crt={sel.vitals.crt}
+                  resp={sel.vitals.resp}
+                  patientId={crtMeasureKey}
+                  initialMeasuredSec={measuredCrtVal}
+                  onMeasured={handleCrtMeasured}
+                />
+              </div>
+
+              {/* 3. Mental Status / Command Response */}
+              <div
+                style={{
+                  padding: '0.32rem 0.45rem',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                  border: '1px solid var(--hud-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px'
+                }}
+              >
+                <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#a78bfa' }}>🧠 呼喚與指令反應</span>
+                <span style={{ fontSize: '0.74rem', fontWeight: 900, color: 'var(--hud-text)', lineHeight: 1.25 }}>
+                  {sel.vitals.mentalRaw === 'unconscious'
+                    ? '叫喚無反應（昏迷）'
+                    : sel.vitals.mentalRaw === 'confused_immobile'
+                      ? '眼神渙散・無法遵從指令'
+                      : '意識清醒・可遵從指令'}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', fontSize: '0.68rem', color: 'var(--hud-text-dim)' }}>
-            <span>
-              目前標籤：
-              <strong style={{ color: 'var(--hud-text)' }}>
-                {sel.status === 'unknown'
-                  ? '尚未分色'
-                  : sel.status === 'red'
-                    ? '紅區'
-                    : sel.status === 'yellow'
-                      ? '黃區'
-                      : sel.status === 'green'
-                        ? '綠區'
-                        : '黑區'}
-              </strong>
-            </span>
-            <span className="ah-num">
-              初檢呼吸 {sel.vitals.initialResp}/分 ・ 初檢 CRT {sel.vitals.initialCrt}s
-            </span>
-          </div>
-
-          {/* All 3 Neutral LSI Options */}
+          {/* All 3 Neutral LSI Options (Officer decides visually from the body diagram & vitals!) */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.28rem' }}>
-            {[
-              { key: 'airway', label: '暢通呼吸道', done: Boolean(sel.vitals.airwayOpened) },
-              { key: 'tourniquet', label: '四肢止血帶', done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded) },
-              { key: 'pressure', label: '加壓／胸封', done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded) }
-            ].map((opt) => (
+            {lsiButtons.map((opt) => (
               <button
                 key={opt.key}
                 type="button"
@@ -431,7 +447,7 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
         </div>
       ) : (
         <>
-          {/* Row 2: 4 Compact START Step Tabs */}
+          {/* Compact Mode: 4 START Step Tabs + Objective Readout (CRT still hidden until pressed!) */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.28rem' }}>
             {copy.triage.steps.map((st, idx) => {
               const active = stepIdx === idx;
@@ -455,7 +471,6 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
             })}
           </div>
 
-          {/* Row 3: Live Objective Vital Readout + Unfiltered Full LSI Intervention Kit (Zero Hints!) */}
           <div
             style={{
               display: 'flex',
@@ -469,21 +484,20 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flexWrap: 'wrap' }}>
-                <span
-                  className="ah-num"
-                  style={{
-                    fontSize: '0.88rem',
-                    fontWeight: 900,
-                    color: 'var(--hud-text)'
-                  }}
-                >
+                <span className="ah-num" style={{ fontSize: '0.86rem', fontWeight: 900, color: 'var(--hud-text)' }}>
                   {readout.value}
                 </span>
                 {stepIdx === 1 && (
                   <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
                 )}
                 {stepIdx === 2 && (
-                  <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
+                  <InteractiveCrtPad
+                    crt={sel.vitals.crt}
+                    resp={sel.vitals.resp}
+                    patientId={crtMeasureKey}
+                    initialMeasuredSec={measuredCrtVal}
+                    onMeasured={handleCrtMeasured}
+                  />
                 )}
               </div>
 
@@ -507,25 +521,8 @@ export default function TriagePhaseUI({ selectedPatientId, setSelectedPatientId 
               )}
             </div>
 
-            {/* All 3 LSI Options Always Available Neutrally — Officer Must Decide Clinically */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.26rem' }}>
-              {[
-                {
-                  key: 'airway',
-                  label: '暢通呼吸道',
-                  done: Boolean(sel.vitals.airwayOpened)
-                },
-                {
-                  key: 'tourniquet',
-                  label: '四肢止血帶',
-                  done: Boolean(sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded)
-                },
-                {
-                  key: 'pressure',
-                  label: '加壓／胸封',
-                  done: Boolean(sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded)
-                }
-              ].map((opt) => (
+              {lsiButtons.map((opt) => (
                 <button
                   key={opt.key}
                   type="button"

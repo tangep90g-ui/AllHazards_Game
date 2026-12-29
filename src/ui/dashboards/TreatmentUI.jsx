@@ -4,11 +4,15 @@ import { globalEvents } from '../../core/EventSystem';
 import { useSkin } from '../theme/SkinContext';
 import { HeartPulse, Activity, ShieldCheck, UserCheck, Droplets, Zap, ArrowUpCircle, Maximize2, Minimize2 } from 'lucide-react';
 import { LiveVitalWaveform, InteractiveCrtPad } from '../components/SensoryVitalsWidget';
+import VisualBodyTraumaDiagram from '../components/VisualBodyTraumaDiagram';
 
 export default function TreatmentUI({ selectedPatientId, setSelectedPatientId }) {
   const { copy } = useSkin();
   const [gameStateData, setGameStateData] = useState(gameState.getState());
-  const [expandedInfo, setExpandedInfo] = useState(false);
+  // Default FULL visual-assessment mode (visual body diagram + live monitors + press-to-test CRT!)
+  const [expandedInfo, setExpandedInfo] = useState(true);
+  // Strictly hide numeric CRT until the officer physically presses & tests the fingertip pad!
+  const [measuredCrtMap, setMeasuredCrtMap] = useState({});
 
   useEffect(() => {
     const onStateUpdate = (newState) => setGameStateData(newState);
@@ -69,15 +73,21 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
   const isYellowPatient = sel.status === 'yellow';
   const mentalLabel =
     sel.vitals.mentalRaw === 'unconscious'
-      ? '昏迷'
+      ? '叫喚無反應（昏迷）'
       : sel.vitals.mentalRaw === 'confused_immobile'
-        ? '混亂'
-        : '清醒';
+        ? '意識混亂・無法遵從指令'
+        : '意識清醒・可遵從指令';
+
+  const crtMeasureKey = `${sel.id}-${sel.vitals.crt}`;
+  const measuredCrtVal = crtMeasureKey in measuredCrtMap ? measuredCrtMap[crtMeasureKey] : null;
+  const handleCrtMeasured = (secVal) => {
+    setMeasuredCrtMap((prev) => ({ ...prev, [crtMeasureKey]: secVal }));
+  };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
-      {/* Row 1: Compact Horizontal Red/Yellow Queue Pills + Idle EMT Count */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+      {/* Row 1: Compact Horizontal Red/Yellow Queue Pills + Idle EMT Count + Toggle */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.3rem' }}>
         <div className="no-scrollbar" style={{ display: 'flex', gap: '0.26rem', overflowX: 'auto', flex: 1 }}>
           {activePatients.map((p) => {
             const isSel = p.id === sel.id;
@@ -104,181 +114,162 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
           })}
         </div>
 
-        <span className="ah-num" style={{ fontSize: '0.66rem', fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-          <span style={{ color: '#fde047' }}>ALS:{idleAlsCount}</span> ・ <span style={{ color: '#7dd3fc' }}>BLS:{idleBlsCount}</span>
+        <span className="ah-num" style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+          <span style={{ color: '#fde047' }}>ALS:{idleAlsCount}</span>・<span style={{ color: '#7dd3fc' }}>BLS:{idleBlsCount}</span>
         </span>
+
+        <button
+          type="button"
+          onClick={() => setExpandedInfo((v) => !v)}
+          className="ah-btn"
+          title={expandedInfo ? '切換為精簡顯示' : '展開人形圖與完整實測面板'}
+          style={{
+            padding: '0.2rem 0.42rem',
+            fontSize: '0.64rem',
+            backgroundColor: expandedInfo ? 'rgba(255,255,255,0.12)' : 'rgba(56,189,248,0.18)',
+            color: expandedInfo ? 'var(--hud-text-dim)' : '#7dd3fc',
+            border: '1px solid var(--hud-border)',
+            flexShrink: 0
+          }}
+        >
+          {expandedInfo ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+          <span>{expandedInfo ? '精簡' : '完整圖'}</span>
+        </button>
       </div>
 
-      {/* Row 2: Selected Patient Vitals + Expandable Full Triage Data Panel + HP Bar */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.35rem' }}>
-          <div
-            onClick={() => setExpandedInfo((v) => !v)}
-            style={{ display: 'flex', alignItems: 'flex-start', gap: '0.34rem', minWidth: 0, flex: 1, cursor: 'pointer' }}
-          >
-            <span
-              style={{
-                padding: '2px 6px',
-                borderRadius: '6px',
-                backgroundColor: tagColor,
-                color: sel.status === 'yellow' ? '#111' : '#fff',
-                fontSize: '0.68rem',
-                fontWeight: 900,
-                flexShrink: 0,
-                marginTop: '1px'
-              }}
-            >
-              {sel.status === 'red' ? '紅傷' : '黃傷'} #{sel.id}
-            </span>
-            <span
-              style={{
-                fontSize: expandedInfo ? '0.82rem' : '0.75rem',
-                fontWeight: expandedInfo ? 800 : 600,
-                color: expandedInfo ? 'var(--hud-text)' : 'var(--hud-text-dim)',
-                lineHeight: 1.38,
-                ...(expandedInfo
-                  ? {}
-                  : {
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden'
-                    })
-              }}
-            >
-              {sel.vitals.injuryPro}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setExpandedInfo((v) => !v)}
-            className="ah-btn"
-            title={expandedInfo ? '收合為精簡顯示' : '放大檢視完整檢傷與生命徵象資料'}
-            style={{
-              padding: '0.22rem 0.48rem',
-              fontSize: '0.66rem',
-              backgroundColor: expandedInfo ? 'var(--accent)' : 'rgba(56,189,248,0.16)',
-              color: expandedInfo ? 'var(--accent-fg)' : '#7dd3fc',
-              border: '1px solid rgba(56,189,248,0.42)',
-              flexShrink: 0
-            }}
-          >
-            {expandedInfo ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
-            <span>{expandedInfo ? '精簡' : '放大資料'}</span>
-          </button>
-        </div>
-
+      {/* Row 2: DEFAULT FULL Visual Body Diagram + Live ECG/Resp + Press-to-Test CRT (NO exam-card text!) */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
         {expandedInfo ? (
           <div
             className="anim-slide-up"
             style={{
               display: 'flex',
               flexDirection: 'column',
-              gap: '0.42rem',
-              padding: '0.52rem 0.6rem',
+              gap: '0.38rem',
+              padding: '0.45rem 0.5rem',
               borderRadius: 'var(--radius-btn)',
-              backgroundColor: 'rgba(2, 6, 23, 0.56)',
-              border: '1px solid rgba(56, 189, 248, 0.36)',
-              maxHeight: '40dvh',
+              backgroundColor: 'rgba(2, 6, 23, 0.58)',
+              border: '1px solid rgba(56, 189, 248, 0.34)',
+              maxHeight: '42dvh',
               overflowY: 'auto'
             }}
           >
-            {sel.vitals.traumaSymptomPro && (
-              <div
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#e2e8f0',
-                  padding: '0.3rem 0.48rem',
-                  borderRadius: '8px',
-                  backgroundColor: 'rgba(255,255,255,0.06)',
-                  borderLeft: '3px solid var(--accent)',
-                  lineHeight: 1.4
-                }}
-              >
-                現場觀察徵象：{sel.vitals.traumaSymptomPro}
-              </div>
-            )}
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'stretch' }}>
+              <VisualBodyTraumaDiagram patient={sel} />
 
-            {/* Dual Live Medical Waveforms: ECG + Respiration */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#34d399' }}>ECG</span>
-                <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="ecg" />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#38bdf8' }}>RESP</span>
-                <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" />
-              </div>
-            </div>
-
-            {/* Complete 2x2 Objective START Vitals Grid (Zero Diagnostic Hints!) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.36rem' }}>
-              <div style={{ padding: '0.38rem 0.48rem', borderRadius: '8px', backgroundColor: 'rgba(15,23,42,0.72)', border: '1px solid var(--hud-border)' }}>
-                <div style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--accent)' }}>1. 行走能力</div>
-                <div className="ah-num" style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--hud-text)', marginTop: '2px' }}>
-                  {sel.vitals.mentalRaw === 'obedient_walking' ? '可自行行走' : '無法行走'}
-                </div>
-              </div>
-
-              <div style={{ padding: '0.38rem 0.48rem', borderRadius: '8px', backgroundColor: 'rgba(15,23,42,0.72)', border: '1px solid var(--hud-border)' }}>
-                <div style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--accent)' }}>2. 呼吸頻率</div>
-                <div className="ah-num" style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--hud-text)', marginTop: '2px' }}>
-                  {sel.vitals.resp === 0 ? '0 次/分（無自發呼吸）' : `${sel.vitals.resp} 次/分`}
-                  <span style={{ fontSize: '0.64rem', color: 'var(--hud-text-dim)', marginLeft: '4px' }}>
-                    (初檢 {sel.vitals.initialResp})
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.28rem' }}>
+                {/* Patient Tag & Stability Header */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
+                  <span
+                    style={{
+                      padding: '2px 7px',
+                      borderRadius: '6px',
+                      backgroundColor: tagColor,
+                      color: sel.status === 'yellow' ? '#111' : '#fff',
+                      fontSize: '0.68rem',
+                      fontWeight: 900
+                    }}
+                  >
+                    {sel.status === 'red' ? '紅傷' : '黃傷'} #{sel.id}
+                  </span>
+                  <span className="ah-num" style={{ fontSize: '0.76rem', fontWeight: 900, color: hp < 38 ? '#f87171' : '#f8fafc' }}>
+                    HP {hp}%
                   </span>
                 </div>
-              </div>
 
-              <div style={{ padding: '0.38rem 0.48rem', borderRadius: '8px', backgroundColor: 'rgba(15,23,42,0.72)', border: '1px solid var(--hud-border)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <div style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--accent)' }}>3. 循環灌流 (CRT)</div>
-                <div className="ah-num" style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--hud-text)' }}>
-                  {sel.vitals.crt === 0 ? '無脈搏灌流' : `CRT ${sel.vitals.crt} 秒`}
+                {/* Live ECG & Respiration Waveforms */}
+                <div
+                  style={{
+                    padding: '0.28rem 0.42rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                    border: '1px solid var(--hud-border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.22rem'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
+                    <span style={{ fontSize: '0.6rem', fontWeight: 800, color: '#34d399' }}>ECG</span>
+                    <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="ecg" compact />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
+                    <span className="ah-num" style={{ fontSize: '0.6rem', fontWeight: 800, color: '#38bdf8' }}>
+                      🫁{sel.vitals.resp}/分
+                    </span>
+                    <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="resp" compact />
+                  </div>
                 </div>
-                <InteractiveCrtPad crt={sel.vitals.crt} resp={sel.vitals.resp} patientId={sel.id} />
-              </div>
 
-              <div style={{ padding: '0.38rem 0.48rem', borderRadius: '8px', backgroundColor: 'rgba(15,23,42,0.72)', border: '1px solid var(--hud-border)' }}>
-                <div style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--accent)' }}>4. 意識狀態</div>
-                <div style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--hud-text)', marginTop: '2px', lineHeight: 1.3 }}>
-                  {sel.vitals.mentalRaw === 'unconscious'
-                    ? '昏迷無反應'
-                    : sel.vitals.mentalRaw === 'confused_immobile'
-                      ? '意識混亂・無法遵從指令'
-                      : '意識清醒・可遵從指令'}
+                {/* Interactive CRT Pad (Strictly hidden until pressed!) */}
+                <div
+                  style={{
+                    padding: '0.28rem 0.42rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                    border: '1px solid var(--hud-border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.18rem'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: '0.6rem', fontWeight: 800, color: '#f472b6' }}>✋ CRT 灌流</span>
+                    <span className="ah-num" style={{ fontSize: '0.68rem', fontWeight: 900, color: measuredCrtVal === null ? 'var(--hud-text-dim)' : 'var(--hud-text)' }}>
+                      {measuredCrtVal === null
+                        ? '未測'
+                        : measuredCrtVal === 0
+                          ? '無回血'
+                          : `${measuredCrtVal.toFixed(1)} 秒`}
+                    </span>
+                  </div>
+                  <InteractiveCrtPad
+                    crt={sel.vitals.crt}
+                    resp={sel.vitals.resp}
+                    patientId={crtMeasureKey}
+                    initialMeasuredSec={measuredCrtVal}
+                    onMeasured={handleCrtMeasured}
+                  />
+                </div>
+
+                {/* Mental Response */}
+                <div
+                  style={{
+                    padding: '0.26rem 0.42rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                    border: '1px solid var(--hud-border)',
+                    fontSize: '0.68rem',
+                    fontWeight: 900,
+                    color: 'var(--hud-text)'
+                  }}
+                >
+                  🧠 {mentalLabel}
                 </div>
               </div>
-            </div>
-
-            {/* Current Treatment & LSI Execution Record */}
-            <div className="ah-num" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', fontSize: '0.68rem', color: 'var(--hud-text-dim)' }}>
-              <span>
-                穩定度 <strong style={{ color: 'var(--hud-text)' }}>{hp}%</strong> ・ 照護：
-                <strong style={{ color: treatingEmt ? '#fde047' : 'var(--hud-text)' }}>
-                  {treatingEmt ? treatingEmt.id : '尚未派員'}
-                </strong>
-              </span>
-              <span>
-                已執行 LSI：
-                {[
-                  sel.vitals.airwayOpened && '呼吸道',
-                  (sel.vitals.tourniquetApplied || sel.vitals.tourniquetAttemptedUnneeded) && '四肢止血帶',
-                  (sel.vitals.pressureDressingApplied || sel.vitals.pressureAttemptedUnneeded) && '加壓／胸封'
-                ]
-                  .filter(Boolean)
-                  .join('、') || '尚無'}
-              </span>
             </div>
           </div>
         ) : (
-          <div className="ah-num" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--hud-text)' }}>
-            <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="ecg" compact />
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
-              <span>🫁{sel.vitals.resp}/分</span>
-              <span>✋{sel.vitals.crt}s</span>
-              <span>🧠{mentalLabel}</span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem' }}>
+              <span
+                style={{
+                  padding: '2px 6px',
+                  borderRadius: '6px',
+                  backgroundColor: tagColor,
+                  color: sel.status === 'yellow' ? '#111' : '#fff',
+                  fontSize: '0.68rem',
+                  fontWeight: 900
+                }}
+              >
+                {sel.status === 'red' ? '紅傷' : '黃傷'} #{sel.id}
+              </span>
+              <LiveVitalWaveform resp={sel.vitals.resp} crt={sel.vitals.crt} mode="ecg" compact />
+            </div>
+
+            <div className="ah-num" style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', fontSize: '0.68rem', fontWeight: 800, color: 'var(--hud-text)' }}>
+              <span>🫁{sel.vitals.resp}</span>
+              <span>✋{measuredCrtVal === null ? '未測' : `${measuredCrtVal.toFixed(1)}s`}</span>
               <span style={{ fontWeight: 900 }}>{hp}%</span>
             </div>
           </div>
@@ -296,7 +287,7 @@ export default function TreatmentUI({ selectedPatientId, setSelectedPatientId })
         </div>
       </div>
 
-      {/* Row 3: Single-Row Hands-On Medical Actions */}
+      {/* Row 3: Hands-On Medical Actions (Unfiltered Neutral Options!) */}
       {sel.isStabilized ? (
         <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#86efac', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
           <ShieldCheck size={15} />

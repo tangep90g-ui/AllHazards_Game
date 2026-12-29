@@ -146,10 +146,10 @@ export function LiveVitalWaveform({ resp = 18, crt = 1.2, mode = 'resp', compact
  * Press & hold to blanch fingertip white, release to visually observe real-time refill speed.
  * Strictly zero answer spoilers: player observes real refill timing directly.
  */
-export function InteractiveCrtPad({ crt = 1.2, resp = 18, patientId }) {
-  const [phase, setPhase] = useState('idle'); // 'idle' | 'pressed' | 'refilling' | 'done'
+export function InteractiveCrtPad({ crt = 1.2, resp = 18, patientId, onMeasured = null, initialMeasuredSec = null }) {
+  const [phase, setPhase] = useState(initialMeasuredSec !== null ? 'done' : 'idle'); // 'idle' | 'pressed' | 'refilling' | 'done'
   const [fillPct, setFillPct] = useState(100);
-  const [measuredSec, setMeasuredSec] = useState(null);
+  const [measuredSec, setMeasuredSec] = useState(initialMeasuredSec);
   const rafRef = useRef(0);
 
   const isNoPerfusion = crt === 0 && resp === 0;
@@ -157,9 +157,9 @@ export function InteractiveCrtPad({ crt = 1.2, resp = 18, patientId }) {
 
   useEffect(() => {
     cancelAnimationFrame(rafRef.current);
-    setPhase('idle');
+    setPhase(initialMeasuredSec !== null ? 'done' : 'idle');
     setFillPct(isNoPerfusion ? 0 : 100);
-    setMeasuredSec(null);
+    setMeasuredSec(initialMeasuredSec);
     return () => cancelAnimationFrame(rafRef.current);
   }, [patientId, crt, isNoPerfusion]);
 
@@ -180,6 +180,7 @@ export function InteractiveCrtPad({ crt = 1.2, resp = 18, patientId }) {
       setPhase('done');
       setFillPct(0);
       setMeasuredSec(0);
+      onMeasured?.(0);
       return;
     }
 
@@ -191,12 +192,14 @@ export function InteractiveCrtPad({ crt = 1.2, resp = 18, patientId }) {
       const elapsedMs = now - releaseTs;
       const ratio = Math.min(1, elapsedMs / durationMs);
       setFillPct(Math.round(ratio * 100));
-      setMeasuredSec(Number(Math.min(targetSec, elapsedMs / 1000).toFixed(1)));
+      const curSec = Number(Math.min(targetSec, elapsedMs / 1000).toFixed(1));
+      setMeasuredSec(curSec);
 
       if (ratio < 1) {
         rafRef.current = requestAnimationFrame(animateRefill);
       } else {
         setPhase('done');
+        onMeasured?.(targetSec);
       }
     };
     rafRef.current = requestAnimationFrame(animateRefill);

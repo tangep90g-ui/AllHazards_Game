@@ -255,6 +255,26 @@ select {
   50% { opacity: 0.55; }
 }
 
+@keyframes ah-bleed-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.08); }
+}
+
+@keyframes ah-body-breathe {
+  0%, 100% { transform: scaleX(1) scaleY(1); }
+  45% { transform: scaleX(1.045) scaleY(1.025); }
+}
+
+.ah-bleed-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ah-bleed-pulse 0.85s ease-in-out infinite;
+}
+
+.ah-body-breathe {
+  animation: ah-body-breathe 2.8s ease-in-out infinite;
+}
+
 @keyframes slide-up {
   from { transform: translateY(12px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
